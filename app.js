@@ -387,7 +387,7 @@ function openForm(person, link) {
     ${link ? `<p class="muted">${esc(link.label)}</p>` : ''}
     <div style="text-align:center" id="preview">${face(editing.p, 'big')}</div>
     <div class="pair"><label class="btn">Add a photo<input type="file" id="photo" accept="image/*"></label><button type="button" class="btn" data-act="nophoto">Remove photo</button></div>
-    <details><summary class="btn block">Or pick a drawing</summary><div class="avatars">${AVATARS.map(a => `<button type="button" data-act="avatar" data-id="${a}" aria-label="${AVATAR_NAMES[a]}" aria-pressed="${a === person.avatar}"><svg viewBox="0 0 120 120"><use href="#av-${a}"/></svg></button>`).join('')}</div></details>
+    <details><summary class="btn block">Or pick a drawing</summary><div class="avatars">${AVATARS.map(a => `<button type="button" data-act="avatar" data-id="${a}" aria-label="${AVATAR_NAMES[a]}" aria-pressed="${a === person.avatar}">${a === 'placeholder' ? '<span class="none">No drawing</span>' : `<svg viewBox="0 0 120 120"><use href="#av-${a}"/></svg>`}</button>`).join('')}</div></details>
     ${field('given', 'First name')}${field('family', 'Last name')}${field('bornAs', 'Maiden name (or name at birth)')}
     ${field('birth', 'Born', 'text', 'placeholder="1946 or 12 May 1946"')}
     <label class="check"><input type="checkbox" id="f-passed" ${person.passed || person.death ? 'checked' : ''}> Has passed away</label>
