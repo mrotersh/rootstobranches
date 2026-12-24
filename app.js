@@ -124,6 +124,37 @@ function settingsView() {
 
 /* ---------- tree drawing ---------- */
 let bounds = { x: 0, y: 0, w: 1, h: 1 }, places = new Map();
+/* A storybook vine along one curve: a woody stem, a thin strand twining round it, leaves and a curling tendril. */
+function vine(c, pts, curl) {
+  const mix = (s, i) => { const r = 1 - s; return r * r * r * pts[0][i] + 3 * r * r * s * pts[1][i] + 3 * r * s * s * pts[2][i] + s * s * s * pts[3][i]; };
+  const fine = Array.from({ length: 33 }, (_, n) => [mix(n / 32, 0), mix(n / 32, 1)]);
+  let len = 0;
+  const run = fine.map((p, n) => (len += n ? Math.hypot(p[0] - fine[n - 1][0], p[1] - fine[n - 1][1]) : 0));
+  const at = d => {
+    let n = 1;
+    while (n < 32 && run[n] < d) n++;
+    const a = fine[n - 1], b = fine[n], t = Math.max(0, Math.min(1, (d - run[n - 1]) / (run[n] - run[n - 1] || 1)));
+    const dx = b[0] - a[0], dy = b[1] - a[1], l = Math.hypot(dx, dy) || 1;
+    return { x: a[0] + dx * t, y: a[1] + dy * t, nx: -dy / l, ny: dx / l, turn: Math.atan2(dy, dx) * 180 / Math.PI };
+  };
+  const f = v => Math.round(v * 10) / 10;
+  const stem = `M${pts[0]}C${pts[1]} ${pts[2]} ${pts[3]}`;
+  let twine = '';
+  for (let d = 0; d <= len; d += 3) {
+    const q = at(d), o = Math.sin(d / 9) * 4.2 * Math.min(1, d / 14, (len - d) / 14);
+    twine += `${d ? 'L' : 'M'}${f(q.x + q.nx * o)} ${f(q.y + q.ny * o)}`;
+  }
+  let out = `<path class="ln" style="stroke:${c}" d="${stem}"/><path class="twine" style="stroke:${c}" d="${twine}"/>`;
+  for (let d = curl ? 30 : 16, side = 1; d < len - (curl ? 10 : 26); d += 31, side = -side) {
+    const q = at(d), size = side > 0 ? 1 : .78;
+    out += `<g transform="translate(${f(q.x)} ${f(q.y)}) rotate(${f(q.turn + side * 50)}) scale(${size})"><path class="leaf" style="fill:${c}" d="M0 0C2-3 4-6 9-6C13-6 15-2 18 0C14 1 13 5 8 5C4 5 2 2 0 0Z"/><path class="rib" d="M2 0Q9-1 15 0"/></g>`;
+  }
+  if (curl && len > 45) {
+    const q = at(len * .6);
+    out += `<g transform="translate(${f(q.x)} ${f(q.y)}) rotate(${f(q.turn - 115 * curl)}) scale(1 ${curl})"><path class="twine" style="stroke:${c}" d="M0 0C7 0 14-2 15-8C16-13 9-15 8-10C7-7 11-6 12-8"/></g>`;
+  }
+  return out;
+}
 function drawTree() {
   const t = layoutTree(db, collapsed);
   places = new Map(t.nodes.map(n => [n.id, n]));
@@ -140,26 +171,19 @@ function drawTree() {
     if (ps.length === 2 || u.children.length || u.folded) {
       for (const p of ps) {
         const x = p.x + NODE_W / 2;
-        lines += `<path class="ln" style="stroke:${c}" d="M${x} ${y}C${x} ${ky} ${x} ${ky} ${kx} ${ky}"/>`;
+        lines += vine(c, [[x, y], [x, ky], [x, ky], [kx, ky]], 0);
       }
     }
     for (const id of u.children) {
       const k = places.get(id), x = k.x + NODE_W / 2, dy = k.y - ky;
-      lines += `<path class="ln" style="stroke:${c}" d="M${kx} ${ky}C${kx} ${ky + dy * .7} ${x} ${ky + dy * .3} ${x} ${k.y}"/>`;
-      for (const [s, side] of [[.34, 1], [.68, -1]]) {
-        const r = 1 - s, at = (a, b, c2, d) => r * r * r * a + 3 * r * r * s * b + 3 * r * s * s * c2 + s * s * s * d;
-        const slope = (a, b, c2, d) => r * r * (b - a) + 2 * r * s * (c2 - b) + s * s * (d - c2);
-        const Y = [ky, ky + dy * .7, ky + dy * .3, k.y], X = [kx, kx, x, x];
-        const turn = Math.atan2(slope(...Y), slope(...X)) * 180 / Math.PI + side * 48;
-        lines += `<path class="leaf" style="fill:${c}" transform="translate(${at(...X)} ${at(...Y)}) rotate(${turn})" d="M0 0C3-6 10-6 14 0C10 5 3 5 0 0Z"/>`;
-      }
+      lines += vine(c, [[kx, ky], [kx, ky + dy * .7], [x, ky + dy * .3], [x, k.y]], x < kx ? -1 : 1);
     }
     if (u.folded) {
       knots += `<g class="pill" data-knot="${u.id}" role="button" tabindex="0" aria-label="Show ${u.folded} more relatives"><path class="ln" style="stroke:${c};stroke-dasharray:1 8" d="M${kx} ${ky}v30"/><rect x="${kx - 26}" y="${ky + 30}" width="52" height="28" rx="14" style="stroke:${c}"/><text x="${kx}" y="${ky + 49}">+${u.folded}</text></g>`;
     }
     if (ps.length === 2 || u.children.length || u.folded) {
       const act = u.children.length || u.folded ? `data-knot="${u.id}" role="button" tabindex="0" aria-label="${u.folded ? 'Open' : 'Fold away'} this branch"` : '';
-      knots += `<g ${act}><circle cx="${kx}" cy="${ky}" r="18" fill="transparent"/><circle class="glow" style="fill:${c}" cx="${kx}" cy="${ky}" r="15"/><circle class="knot" style="stroke:${c}" cx="${kx}" cy="${ky}" r="8"/><circle style="fill:${c}" cx="${kx}" cy="${ky}" r="3"/></g>`;
+      knots += `<g ${act}><circle cx="${kx}" cy="${ky}" r="18" fill="transparent"/><circle class="glow" style="fill:${c}" cx="${kx}" cy="${ky}" r="15"/><g class="lantern" style="stroke:${c}" transform="translate(${kx} ${ky})"><path d="M0-14v3M-3-9a3 3 0 0 1 6 0"/><path class="cap" style="fill:${c}" d="M-8-5L-4-9h8l4 4zM-5 10h10l2 3h-14z"/><path class="glass" d="M-6-5h12l-1.5 15h-9z"/><path class="flame" d="M0-2c3 3 2.5 6 0 7c-2.500-1-3-4 0-7z"/></g></g>`;
     }
   }
   let nodes = '';
@@ -221,7 +245,7 @@ async function makePicture() {
   const [fell, garamond, art] = await Promise.all(['im-fell-english-latin-400-normal.woff2', 'eb-garamond-latin-400-normal.woff2', 'tree-art.webp'].map(asData));
   const { copy, box } = printableWorld();
   const xml = new XMLSerializer();
-  const pad = 70, head = 180, w = Math.max(box.width + pad * 2, 640), h = box.height + head + pad;
+  const pad = 70, w = Math.max(box.width + pad * 2, 640), z = Math.max(1, w / 1300), head = 160 * z, h = box.height + head + pad * z;
   const k = Math.min(4, Math.sqrt(14e6 / (w * h)), 5000 / Math.max(w, h));
   const sprite = [...document.querySelector('svg.sprite').children].map(el => xml.serializeToString(el)).join('');
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${Math.round(w * k)}" height="${Math.round(h * k)}" viewBox="0 0 ${w} ${h}">
@@ -229,9 +253,9 @@ async function makePicture() {
     <rect width="${w}" height="${h}" fill="#F3EAD2"/>
     <rect x="18" y="18" width="${w - 36}" height="${h - 36}" fill="none" stroke="#7A6643" stroke-width="2.5"/>
     <rect x="26" y="26" width="${w - 52}" height="${h - 52}" fill="none" stroke="#7A6643" stroke-width="1"/>
-    <image href="${art}" x="40" y="40" width="112" height="111" style="mix-blend-mode:multiply"/>
-    <text x="${w / 2}" y="112" text-anchor="middle" style="font:${Math.round(Math.min(46, (w - 340) / (Math.max(db.title.length, 1) * .48)))}px Fell,Georgia,serif" fill="#2A2015">${esc(db.title)}</text>
-    <text x="${w - 44}" y="${h - 40}" text-anchor="end" style="font:17px Fell,Georgia,serif" fill="#5B4B33">Made by rootsandbranches</text>
+    <image href="${art}" x="${38 * z}" y="${38 * z}" width="${62 * z}" height="${61 * z}" style="mix-blend-mode:multiply"/>
+    <text x="${w / 2}" y="${104 * z}" text-anchor="middle" style="font:${Math.round(Math.min(46 * z, (w - 340) / (Math.max(db.title.length, 1) * .48)))}px Fell,Georgia,serif" fill="#2A2015">${esc(db.title)}</text>
+    <text x="${w - 44}" y="${h - 40}" text-anchor="end" style="font:${17 * z}px Fell,Georgia,serif" fill="#5B4B33">Made by rootstobranches</text>
     <g transform="translate(${(w - box.width) / 2 - box.x} ${head - box.y})">${[...copy.children].map(el => xml.serializeToString(el)).join('')}</g></svg>`;
   const url = URL.createObjectURL(new Blob([svg], { type: 'image/svg+xml' }));
   const img = new Image();
