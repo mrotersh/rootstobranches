@@ -45,7 +45,9 @@ nav button[aria-current=page]{background:var(--accent);color:var(--on-accent)}
 .pair{display:flex;gap:10px;flex-wrap:wrap}
 .pair>*{flex:1 1 140px}
 
-.empty{max-width:340px;margin:8vh auto 0;text-align:center}
+.empty{max-width:340px;margin:2vh auto 0;text-align:center}
+.tree-art{display:block;width:100%;height:auto;margin:0 auto 14px;mix-blend-mode:multiply}
+@media (prefers-color-scheme:dark){.tree-art{mix-blend-mode:normal;background:#FFF;border-radius:170px 170px 24px 24px;padding:18px 6px 6px;filter:sepia(.18) brightness(.96)}}
 .empty h2{margin-bottom:8px}
 .empty p{color:var(--ink-muted);margin-bottom:20px}
 h2{font:600 1.5rem/1.25 var(--serif)}

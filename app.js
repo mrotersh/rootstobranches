@@ -69,7 +69,7 @@ function render() {
   document.querySelectorAll('nav button').forEach(b => b.dataset.tab === tab ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current'));
   const main = $('main');
   if (tab === 'settings') main.innerHTML = settingsView();
-  else if (!count) main.innerHTML = `<div class="view"><div class="empty">${sprig()}<h2>Start your tree</h2><p>Add yourself first, then your parents, partner and children.</p>
+  else if (!count) main.innerHTML = `<div class="view"><div class="empty"><img class="tree-art" src="tree-art.webp" alt="" width="1080" height="1066"><h2>Start your tree</h2><p>Add yourself first, then your parents, partner and children.</p>
     <div class="stack"><button class="btn primary" data-act="first">Add yourself</button><button class="btn" data-act="sample">Try a made-up family</button></div></div></div>`;
   else if (tab === 'people') { main.innerHTML = peopleView(); }
   else {
