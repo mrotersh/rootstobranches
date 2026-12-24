@@ -7,6 +7,7 @@ const newPerson = () => ({ id: uid('p'), given: '', family: '', bornAs: '', birt
 
 let db = blank(), tab = 'home', view = null, undo = null, search = '', byPlace = false;
 const collapsed = new Set();
+let mine = null; // holds the real tree while the demo is showing
 
 /* ---------- storage (IndexedDB: stays on this device) ---------- */
 let idb;
@@ -22,6 +23,7 @@ const run = (mode, fn) => new Promise((res, rej) => {
   t.onerror = t.onabort = () => rej(t.error);
 });
 async function save() {
+  if (mine) return;
   try { await run('readwrite', s => s.put(db, 'tree')); }
   catch (e) { toast('That change could not be saved. Your phone may be out of space.'); }
 }
@@ -62,18 +64,19 @@ function render() {
   if (!count && tab === 'tree') tab = 'home';
   $('#title').textContent = db.title;
   $('#subtitle').textContent = count ? count + (count === 1 ? ' relative' : ' relatives') : 'Saved only on this phone';
+  if (mine) $('#subtitle').innerHTML = 'Demo, not saved <button class="leave" data-act="leavedemo">Leave demo</button>';
   document.querySelectorAll('nav button').forEach(b => b.dataset.tab === tab ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current'));
   const main = $('main');
   if (tab === 'settings') main.innerHTML = settingsView();
   else if (tab === 'home' || !count) main.innerHTML = `<div class="view"><div class="home"><div class="art"><picture><source srcset="tree-art-night.webp" media="(prefers-color-scheme: dark)"><img class="tree-art" src="tree-art.webp" alt="" width="1080" height="1066"></picture></div>
-    <h2>${count ? 'Every branch has a story' : 'Start your tree'}</h2><p>${count ? 'Wander through yours.' : 'Add yourself first, then your family.'}</p>
+    <h2>${count ? 'Every branch has a story' : 'Start your tree'}</h2><p>${mine ? 'Explore a made-up family.' : count ? 'Wander through yours.' : 'Add yourself first, then your family.'}</p>
     <div class="stack">${count
-      ? '<button class="btn primary" data-tab="tree">Open the family tree</button><button class="btn" data-tab="people">Find a relative</button>'
-      : '<button class="btn primary" data-act="first">Add yourself</button><button class="btn" data-act="sample">Try a made-up family</button>'}</div></div></div>`;
+      ? `<button class="btn primary" data-tab="tree">Open the family tree</button>${mine ? '<button class="btn" data-act="leavedemo">Leave the demo</button>' : '<button class="btn" data-tab="people">Find a relative</button>'}`
+      : '<button class="btn primary" data-act="first">Build your tree</button><button class="btn" data-act="sample">Demo family tree</button>'}</div></div></div>`;
   else if (tab === 'people') { main.innerHTML = peopleView(); }
   else {
     main.innerHTML = `<div class="view tree"><svg id="canvas" role="group" aria-label="Family tree. The People tab lists everyone."><g id="world"></g></svg>
-      <div class="tools"><button class="btn" data-act="fit">Whole tree</button>${db.people[db.me] ? '<button class="btn" data-act="findme">Find me</button>' : ''}</div></div>`;
+      <div class="tools"><button class="btn" data-act="fit">Whole tree</button><button class="btn" data-act="print">Print</button>${db.people[db.me] ? '<button class="btn" data-act="findme">Find me</button>' : ''}</div></div>`;
     drawTree();
     if (!view) fit(); else applyView();
     bindCanvas($('#canvas'));
@@ -100,6 +103,8 @@ function results() {
 
 function settingsView() {
   const size = pref('textSize') || '100';
+  const textSize = `<div><label for="textSize">Text size</label><select id="textSize">${['100', '115', '130'].map(s => `<option value="${s}" ${s === size ? 'selected' : ''}>${s}%</option>`).join('')}</select></div>`;
+  if (mine) return `<div class="view"><div class="card"><h3>You are in the demo</h3><p>Nothing here is saved. Your own tree is untouched.</p><button class="btn primary block" data-act="leavedemo">Leave the demo</button></div><div class="card">${textSize}</div></div>`;
   const last = pref('lastBackup');
   return `<div class="view">
     <div class="card"><h3>Back up</h3><p class="muted">${last ? 'Last backup made ' + esc(last) + '.' : 'No backup yet.'} A backup is the only other copy of your tree.</p>
@@ -110,8 +115,9 @@ function settingsView() {
       <label class="btn block">Choose backup file<input type="file" id="restore" accept=".json,application/json"></label></div>
     <div class="card"><h3>Your tree</h3><div class="stack">
       <div><label for="treeName">Tree name</label><input type="text" id="treeName" maxlength="80" value="${esc(db.title)}"></div>
-      <div><label for="textSize">Text size</label><select id="textSize">${['100', '115', '130'].map(s => `<option value="${s}" ${s === size ? 'selected' : ''}>${s}%</option>`).join('')}</select></div>
+      ${textSize}
       <button class="btn danger" data-act="erase">Erase everything</button></div></div>
+    <div class="card"><h3>Demo</h3><p class="muted">Look around a made-up family. Your own tree is not changed.</p><button class="btn block" data-act="sample">Demo family tree</button></div>
     <div class="card"><h3>Privacy</h3><p>Your family’s details are stored on this phone. The app has no accounts, ads or tracking, and sends nothing anywhere.</p></div>
   </div>`;
 }
@@ -179,6 +185,77 @@ function drawTree() {
   bounds = { x: Math.min(...xs), y: Math.min(...ys) - 16 };
   bounds.w = Math.max(...xs) + NODE_W - bounds.x;
   bounds.h = Math.max(...ys) + NODE_H + 70 - bounds.y;
+}
+
+/* ---------- a picture of the whole tree, for printing or saving ---------- */
+let picture = null;
+const asData = async url => {
+  const blob = await (await fetch(url)).blob();
+  return new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = rej; r.readAsDataURL(blob); });
+};
+function printableWorld() {
+  const folded = [...collapsed], root = document.documentElement;
+  collapsed.clear(); drawTree();
+  root.classList.add('printing'); // parchment colours, even at night
+  const world = $('#world'), copy = world.cloneNode(true), box = world.getBBox();
+  const from = world.querySelectorAll('*'), to = copy.querySelectorAll('*');
+  const props = ['fill', 'stroke', 'stroke-width', 'stroke-linecap', 'stroke-dasharray', 'opacity', 'font-family', 'font-size', 'font-weight', 'text-anchor'];
+  from.forEach((el, i) => { const cs = getComputedStyle(el); for (const k of props) to[i].style.setProperty(k, cs.getPropertyValue(k)); });
+  root.classList.remove('printing');
+  folded.forEach(id => collapsed.add(id)); drawTree(); applyView();
+  copy.removeAttribute('transform');
+  // paper has no profile to tap, so add family names to the cards
+  copy.querySelectorAll('[data-person]').forEach(node => {
+    const p = db.people[node.dataset.person], name = node.querySelector('.nm'), when = node.querySelector('.yr');
+    if (!p.family || !p.given) return;
+    const last = name.cloneNode(true);
+    name.setAttribute('y', 90); last.setAttribute('y', 105); when.setAttribute('y', 118);
+    last.style.fontSize = '13px';
+    last.textContent = p.family.length > 14 ? p.family.slice(0, 13) + '…' : p.family;
+    node.insertBefore(last, when);
+  });
+  return { copy, box };
+}
+async function makePicture() {
+  toast('Drawing your tree…');
+  const [fell, garamond, art] = await Promise.all(['im-fell-english-latin-400-normal.woff2', 'eb-garamond-latin-400-normal.woff2', 'tree-art.webp'].map(asData));
+  const { copy, box } = printableWorld();
+  const xml = new XMLSerializer();
+  const pad = 70, head = 370, w = Math.max(box.width + pad * 2, 640), h = box.height + head + pad;
+  const k = Math.min(4, Math.sqrt(14e6 / (w * h)), 5000 / Math.max(w, h));
+  const sprite = [...document.querySelector('svg.sprite').children].map(el => xml.serializeToString(el)).join('');
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${Math.round(w * k)}" height="${Math.round(h * k)}" viewBox="0 0 ${w} ${h}">
+    <style>@font-face{font-family:Fell;src:url(${fell})}@font-face{font-family:Garamond;src:url(${garamond})}</style>${sprite}
+    <rect width="${w}" height="${h}" fill="#F3EAD2"/>
+    <rect x="18" y="18" width="${w - 36}" height="${h - 36}" fill="none" stroke="#7A6643" stroke-width="2.5"/>
+    <rect x="26" y="26" width="${w - 52}" height="${h - 52}" fill="none" stroke="#7A6643" stroke-width="1"/>
+    <image href="${art}" x="${w / 2 - 125}" y="42" width="250" height="247" style="mix-blend-mode:multiply"/>
+    <text x="${w / 2}" y="338" text-anchor="middle" style="font:44px Fell,Georgia,serif" fill="#2A2015">${esc(db.title)}</text>
+    <g transform="translate(${(w - box.width) / 2 - box.x} ${head - box.y})">${[...copy.children].map(el => xml.serializeToString(el)).join('')}</g></svg>`;
+  const url = URL.createObjectURL(new Blob([svg], { type: 'image/svg+xml' }));
+  const img = new Image();
+  img.src = url;
+  await img.decode();
+  await new Promise(res => setTimeout(res, 300)); // lets Safari finish loading the fonts inside the picture
+  const canvas = document.createElement('canvas');
+  canvas.width = img.naturalWidth; canvas.height = img.naturalHeight;
+  canvas.getContext('2d').drawImage(img, 0, 0);
+  URL.revokeObjectURL(url);
+  const blob = await new Promise(res => canvas.toBlob(res, 'image/jpeg', .92));
+  if (!blob) throw new Error('too large');
+  picture = new File([blob], 'family-tree.jpg', { type: 'image/jpeg' });
+  $('#toast').hidden = true;
+  sheet(`<div class="stack"><h2>Your tree, ready to print</h2><img class="poster" src="${URL.createObjectURL(blob)}" alt="Picture of the whole family tree">
+    <button class="btn primary" data-act="sharepicture">Print or save</button>
+    <p class="muted">Choose Print in the menu that opens. The picture shows names, faces and years.</p></div>`, 'Print your tree');
+}
+async function shareFile(file) {
+  if (!file) return;
+  if (navigator.canShare && navigator.canShare({ files: [file] })) {
+    try { await navigator.share({ files: [file] }); return; } catch (e) { if (e.name === 'AbortError') return; }
+  }
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(file); a.download = file.name; a.click();
 }
 
 const applyView = () => $('#world') && $('#world').setAttribute('transform', `translate(${view.x} ${view.y}) scale(${view.k})`);
@@ -493,7 +570,10 @@ const actions = {
       ${me ? `<button class="btn primary" data-act="relative" data-id="${me.id}">A relative of mine</button>` : ''}
       <button class="btn" data-act="first">Someone not connected yet</button><button class="btn" data-act="close">Pick a person on the tree instead</button></div>`, 'Add someone');
   },
-  sample: async () => { db = sample(); view = null; tab = 'tree'; await save(); render(); toast('Made-up family added. Erase it in Settings.'); },
+  sample: () => { mine = mine || db; db = sample(); view = null; undo = null; collapsed.clear(); tab = 'tree'; closeSheet(); render(); toast('This is a demo. Nothing here is saved.'); },
+  leavedemo: () => { db = mine; mine = null; view = null; undo = null; collapsed.clear(); tab = 'home'; $('#toast').hidden = true; closeSheet(); render(); },
+  print: () => makePicture().catch(() => toast('The picture could not be made.')),
+  sharepicture: () => shareFile(picture),
   close: closeSheet,
   open: el => openProfile(el.dataset.id),
   edit: el => openForm(db.people[el.dataset.id]),

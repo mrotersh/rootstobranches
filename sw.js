@@ -1,5 +1,5 @@
 // Keeps a copy of the app on the phone so it opens without internet. Holds no family data.
-const CACHE = 'family-tree-ce0851860a';
+const CACHE = 'family-tree-78dac7b19f';
 const FILES = ['./', 'LICENSE-eb-garamond.txt', 'LICENSE-im-fell-english.txt', 'app.js', 'eb-garamond-latin-400-normal.woff2', 'eb-garamond-latin-600-normal.woff2', 'eb-garamond-latin-ext-400-normal.woff2', 'eb-garamond-latin-ext-600-normal.woff2', 'flourish.svg', 'icon-180.png', 'icon-512.png', 'im-fell-english-latin-400-italic.woff2', 'im-fell-english-latin-400-normal.woff2', 'index.html', 'manifest.webmanifest', 'paper.webp', 'styles.css', 'tree-art-night.webp', 'tree-art.webp', 'tree.js'];
 self.addEventListener('install', e => e.waitUntil(
   caches.open(CACHE).then(c => c.addAll(FILES.map(f => new Request(f, { cache: 'reload' })))).then(() => self.skipWaiting())));
