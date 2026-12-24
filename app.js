@@ -5,7 +5,7 @@ const uid = p => p + Array.from(crypto.getRandomValues(new Uint8Array(8)), b => 
 const blank = () => ({ people: {}, unions: [], me: null, title: 'My family' });
 const newPerson = () => ({ id: uid('p'), given: '', family: '', bornAs: '', birth: '', death: '', passed: false, livesIn: '', phone: '', email: '', story: '', source: '', photo: '', avatar: 'placeholder' });
 
-let db = blank(), tab = 'tree', view = null, undo = null, search = '', byPlace = false;
+let db = blank(), tab = 'home', view = null, undo = null, search = '', byPlace = false;
 const collapsed = new Set();
 
 /* ---------- storage (IndexedDB: stays on this device) ---------- */
@@ -59,13 +59,17 @@ function toast(msg, action) {
 /* ---------- screens ---------- */
 function render() {
   const count = Object.keys(db.people).length;
+  if (!count && tab === 'tree') tab = 'home';
   $('#title').textContent = db.title;
   $('#subtitle').textContent = count ? count + (count === 1 ? ' relative' : ' relatives') : 'Saved only on this phone';
   document.querySelectorAll('nav button').forEach(b => b.dataset.tab === tab ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current'));
   const main = $('main');
   if (tab === 'settings') main.innerHTML = settingsView();
-  else if (!count) main.innerHTML = `<div class="view"><div class="empty"><picture><source srcset="tree-art-night.webp" media="(prefers-color-scheme: dark)"><img class="tree-art" src="tree-art.webp" alt="" width="1080" height="1066"></picture><h2>Start your tree</h2><p>Add yourself first, then your parents, partner and children.</p>
-    <div class="stack"><button class="btn primary" data-act="first">Add yourself</button><button class="btn" data-act="sample">Try a made-up family</button></div></div></div>`;
+  else if (tab === 'home' || !count) main.innerHTML = `<div class="view"><div class="home"><div class="art"><picture><source srcset="tree-art-night.webp" media="(prefers-color-scheme: dark)"><img class="tree-art" src="tree-art.webp" alt="" width="1080" height="1066"></picture></div>
+    <h2>${count ? 'Every branch has a story' : 'Start your tree'}</h2><p>${count ? 'Wander through yours.' : 'Add yourself first, then your family.'}</p>
+    <div class="stack">${count
+      ? '<button class="btn primary" data-tab="tree">Open the family tree</button><button class="btn" data-tab="people">Find a relative</button>'
+      : '<button class="btn primary" data-act="first">Add yourself</button><button class="btn" data-act="sample">Try a made-up family</button>'}</div></div></div>`;
   else if (tab === 'people') { main.innerHTML = peopleView(); }
   else {
     main.innerHTML = `<div class="view tree"><svg id="canvas" role="group" aria-label="Family tree. The People tab lists everyone."><g id="world"></g></svg>
@@ -161,7 +165,7 @@ function drawTree() {
       : `<svg x="${cx - 30}" y="10" width="60" height="60" viewBox="0 0 120 120"><use href="#av-${p.avatar}"/></svg>`;
     nodes += `<g class="node ${me ? 'me' : ''}" data-person="${p.id}" role="button" tabindex="0" aria-label="${esc(fullName(p) + ' ' + years(p))}" transform="translate(${n.x} ${n.y})">
       ${me ? `<rect class="halo" x="-6" y="-6" width="${NODE_W + 12}" height="${NODE_H + 12}" rx="28"/>` : ''}
-      <rect class="box" width="${NODE_W}" height="${NODE_H}" rx="24"/>
+      <path class="box" d="M0 ${NODE_W / 2}A${NODE_W / 2} ${NODE_W / 2} 0 0 1 ${NODE_W} ${NODE_W / 2}V${NODE_H - 8}Q${NODE_W} ${NODE_H} ${NODE_W - 8} ${NODE_H}H8Q0 ${NODE_H} 0 ${NODE_H - 8}Z"/>
       <circle cx="${cx}" cy="40" r="33" fill="none" style="stroke:${c};stroke-width:3"/>
       ${p.passed || p.death ? `<circle cx="${cx}" cy="40" r="37" fill="none" style="stroke:${c};stroke-width:1.2"/>` : ''}
       ${pic}
@@ -303,7 +307,7 @@ async function submitForm() {
   if (link) link.apply(p.id);
   if (isNew && !db.me && !link) db.me = p.id;
   closeSheet();
-  if (isNew) { view = null; collapsed.clear(); }
+  if (isNew) { view = null; collapsed.clear(); if (tab === 'home') tab = 'tree'; }
   await save();
   render();
   if (!isNew) openProfile(p.id);
@@ -489,7 +493,7 @@ const actions = {
       ${me ? `<button class="btn primary" data-act="relative" data-id="${me.id}">A relative of mine</button>` : ''}
       <button class="btn" data-act="first">Someone not connected yet</button><button class="btn" data-act="close">Pick a person on the tree instead</button></div>`, 'Add someone');
   },
-  sample: async () => { db = sample(); view = null; await save(); render(); toast('Made-up family added. Erase it in Settings.'); },
+  sample: async () => { db = sample(); view = null; tab = 'tree'; await save(); render(); toast('Made-up family added. Erase it in Settings.'); },
   close: closeSheet,
   open: el => openProfile(el.dataset.id),
   edit: el => openForm(db.people[el.dataset.id]),
@@ -519,7 +523,7 @@ const actions = {
   backup: () => prepareBackup().catch(() => toast('The backup could not be made.')),
   share: shareBackup,
   erase: () => ask('Erase everything?', 'Every person and photo will be removed from this phone. Only a backup file can bring them back.', 'Erase everything', async () => {
-    db = blank(); view = null; collapsed.clear(); tab = 'tree'; await save(); render();
+    db = blank(); view = null; collapsed.clear(); tab = 'home'; await save(); render();
   }),
 };
 
