@@ -210,7 +210,7 @@ const wouldLoop = (db, parent, child) => parent === child || ancestors(db, paren
 
 /* Rebuild an untrusted backup from known fields only. Throws if it is not one of ours. */
 const FIELDS = { given: 80, family: 80, bornAs: 80, birth: 40, death: 40, livesIn: 160, phone: 60, email: 160, story: 5000, source: 500 };
-const AVATARS = ['henrik', 'rosa', 'samuel', 'grace', 'marisol', 'anders', 'folake', 'tunde', 'jon', 'kai', 'ines', 'ife', 'placeholder'];
+const AVATARS = ['rosa', 'grace', 'henrik', 'samuel', 'marisol', 'folake', 'anders', 'tunde', 'ines', 'jon', 'ife', 'kai', 'placeholder'];
 const okId = s => typeof s === 'string' && /^p?u?[a-z0-9]{1,40}$/.test(s) && !(s in Object.prototype);
 
 function cleanDb(raw) {

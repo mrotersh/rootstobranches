@@ -101,7 +101,7 @@ input[type=file]{position:absolute;opacity:0;width:1px;height:1px}
 .kin{display:flex;gap:12px;overflow-x:auto;padding:4px 2px 12px}
 .kin button{flex:none;width:76px;background:none;border:0;color:var(--ink);font:400 .8rem/1.3 var(--sans);text-align:center}
 .kin .face{margin:0 auto 4px}
-.avatars{display:grid;grid-template-columns:repeat(5,1fr);gap:8px}
+.avatars{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}
 .avatars button{aspect-ratio:1;border-radius:50%;border:3px solid transparent;background:none;padding:0}
 .avatars button[aria-pressed=true]{border-color:var(--accent)}
 .avatars svg{width:100%;height:100%;display:block}

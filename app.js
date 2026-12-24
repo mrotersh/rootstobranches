@@ -3,6 +3,9 @@ const $ = (s, el = document) => el.querySelector(s);
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const uid = p => p + Array.from(crypto.getRandomValues(new Uint8Array(8)), b => b.toString(16).padStart(2, '0')).join('');
 const blank = () => ({ people: {}, unions: [], me: null, title: 'My family' });
+const AVATAR_NAMES = { rosa: 'Grandmother with a white bun', grace: 'Grandmother with grey curls', henrik: 'Grandfather with a white beard', samuel: 'Grandfather with a moustache',
+  marisol: 'Woman with long brown hair', folake: 'Woman with black wavy hair', anders: 'Man with curly hair and a beard', tunde: 'Man with glasses',
+  ines: 'Girl with red braids', jon: 'Boy with blond hair', ife: 'Baby with a hair bow', kai: 'Baby with dark hair', placeholder: 'No drawing' };
 const newPerson = () => ({ id: uid('p'), given: '', family: '', bornAs: '', birth: '', death: '', passed: false, livesIn: '', phone: '', email: '', story: '', source: '', photo: '', avatar: 'placeholder' });
 
 let db = blank(), tab = 'home', view = null, undo = null, search = '', byPlace = false;
@@ -387,7 +390,7 @@ function openForm(person, link) {
     ${link ? `<p class="muted">${esc(link.label)}</p>` : ''}
     <div style="text-align:center" id="preview">${face(editing.p, 'big')}</div>
     <div class="pair"><label class="btn">Add a photo<input type="file" id="photo" accept="image/*"></label><button type="button" class="btn" data-act="nophoto">Remove photo</button></div>
-    <details><summary class="btn block">Or pick a drawing</summary><div class="avatars">${AVATARS.map(a => `<button type="button" data-act="avatar" data-id="${a}" aria-label="Drawing ${a}" aria-pressed="${a === person.avatar}"><svg viewBox="0 0 120 120"><use href="#av-${a}"/></svg></button>`).join('')}</div></details>
+    <details><summary class="btn block">Or pick a drawing</summary><div class="avatars">${AVATARS.map(a => `<button type="button" data-act="avatar" data-id="${a}" aria-label="${AVATAR_NAMES[a]}" aria-pressed="${a === person.avatar}"><svg viewBox="0 0 120 120"><use href="#av-${a}"/></svg></button>`).join('')}</div></details>
     ${field('given', 'First name')}${field('family', 'Last name')}${field('bornAs', 'Born as (if their name changed)')}
     ${field('birth', 'Born', 'text', 'placeholder="1946 or 12 May 1946"')}
     <label class="check"><input type="checkbox" id="f-passed" ${person.passed || person.death ? 'checked' : ''}> Has passed away</label>
@@ -574,10 +577,10 @@ function sample() {
   add('prosa', 'Rosa', 'Moreno', '1946', 'rosa', { bornAs: 'Castillo', livesIn: 'Tucson, Arizona', phone: '(520) 555-0142', story: 'Ran a bakery for 22 years.', source: 'Told by Ana' });
   add('pluis', 'Luis', 'Moreno', '1944', 'henrik', { death: '2021', passed: true });
   add('pjune', 'June', 'Park', '1945', 'grace'); add('pken', 'Ken', 'Park', '1942', 'samuel');
-  add('plia', 'Lia', 'Moreno', '1974', 'ines'); add('pteo', 'Teo', 'Moreno', '1973', 'anders');
-  add('pana', 'Ana', 'Park', '1970', 'marisol', { bornAs: 'Moreno' }); add('pben', 'Ben', 'Park', '1969', 'tunde'); add('pmei', 'Mei', 'Park', '1976', 'folake');
-  add('pnico', 'Nico', 'Moreno', '2001', 'jon'); add('psol', 'Sol', 'Moreno', '2004', 'placeholder');
-  add('pmaya', 'Maya', 'Park', '1998', 'kai'); add('pjo', 'Jo', 'Park', '2009', 'ife');
+  add('plia', 'Lia', 'Moreno', '1974', 'folake'); add('pteo', 'Teo', 'Moreno', '1973', 'anders');
+  add('pana', 'Ana', 'Park', '1970', 'marisol', { bornAs: 'Moreno' }); add('pben', 'Ben', 'Park', '1969', 'tunde'); add('pmei', 'Mei', 'Park', '1976', 'marisol');
+  add('pnico', 'Nico', 'Moreno', '2016', 'jon'); add('psol', 'Sol', 'Moreno', '2025', 'kai');
+  add('pmaya', 'Maya', 'Park', '1998', 'folake'); add('pjo', 'Jo', 'Park', '2015', 'ines');
   const u = (id, color, partners, children) => d.unions.push({ id, color, partners, children });
   u('u1', 2, ['prosa', 'pluis'], ['pana', 'pteo']); u('u2', 0, ['pjune', 'pken'], ['pben', 'pmei']);
   u('u3', 3, ['plia', 'pteo'], ['pnico', 'psol']); u('u4', 4, ['pana', 'pben'], ['pmaya', 'pjo']);
