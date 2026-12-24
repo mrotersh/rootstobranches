@@ -221,7 +221,7 @@ async function makePicture() {
   const [fell, garamond, art] = await Promise.all(['im-fell-english-latin-400-normal.woff2', 'eb-garamond-latin-400-normal.woff2', 'tree-art.webp'].map(asData));
   const { copy, box } = printableWorld();
   const xml = new XMLSerializer();
-  const pad = 70, head = 370, w = Math.max(box.width + pad * 2, 640), h = box.height + head + pad;
+  const pad = 70, head = 180, w = Math.max(box.width + pad * 2, 640), h = box.height + head + pad;
   const k = Math.min(4, Math.sqrt(14e6 / (w * h)), 5000 / Math.max(w, h));
   const sprite = [...document.querySelector('svg.sprite').children].map(el => xml.serializeToString(el)).join('');
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${Math.round(w * k)}" height="${Math.round(h * k)}" viewBox="0 0 ${w} ${h}">
@@ -229,8 +229,9 @@ async function makePicture() {
     <rect width="${w}" height="${h}" fill="#F3EAD2"/>
     <rect x="18" y="18" width="${w - 36}" height="${h - 36}" fill="none" stroke="#7A6643" stroke-width="2.5"/>
     <rect x="26" y="26" width="${w - 52}" height="${h - 52}" fill="none" stroke="#7A6643" stroke-width="1"/>
-    <image href="${art}" x="${w / 2 - 125}" y="42" width="250" height="247" style="mix-blend-mode:multiply"/>
-    <text x="${w / 2}" y="338" text-anchor="middle" style="font:44px Fell,Georgia,serif" fill="#2A2015">${esc(db.title)}</text>
+    <image href="${art}" x="40" y="40" width="112" height="111" style="mix-blend-mode:multiply"/>
+    <text x="${w / 2}" y="112" text-anchor="middle" style="font:${Math.round(Math.min(46, (w - 340) / (Math.max(db.title.length, 1) * .48)))}px Fell,Georgia,serif" fill="#2A2015">${esc(db.title)}</text>
+    <text x="${w - 44}" y="${h - 40}" text-anchor="end" style="font:17px Fell,Georgia,serif" fill="#5B4B33">Made by rootsandbranches</text>
     <g transform="translate(${(w - box.width) / 2 - box.x} ${head - box.y})">${[...copy.children].map(el => xml.serializeToString(el)).join('')}</g></svg>`;
   const url = URL.createObjectURL(new Blob([svg], { type: 'image/svg+xml' }));
   const img = new Image();
