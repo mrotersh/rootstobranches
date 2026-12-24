@@ -45,6 +45,7 @@ main{flex:1;min-height:0;position:relative}
 .view.tree{padding:0;overflow:hidden}
 #canvas{width:100%;height:100%;display:block;touch-action:none;user-select:none;-webkit-user-select:none}
 .tools{position:absolute;right:12px;bottom:12px;display:flex;gap:8px}
+.branchbar{position:absolute;top:4px;left:50%;transform:translateX(-50%);display:flex;align-items:center;gap:10px;white-space:nowrap;padding:4px 6px 4px 14px;background:var(--surface-200);border:1px solid var(--line-strong);border-radius:8px;font:600 1rem var(--sans)}
 
 nav{display:flex;gap:6px;margin:0 14px calc(env(safe-area-inset-bottom) + 8px);padding:6px;background:var(--surface-200);border:1.5px solid var(--line);border-radius:999px}
 nav button{flex:1;min-height:46px;border:0;border-radius:999px;background:none;color:var(--ink);font:600 1rem var(--sans)}
@@ -113,6 +114,10 @@ input[type=file]{position:absolute;opacity:0;width:1px;height:1px}
 .avatars button[aria-pressed=true] svg,.avatars button[aria-pressed=true] .none{border:3px solid var(--accent)}
 #preview .face{margin:0 auto}
 .pair{align-items:stretch}
+.linkrow{display:grid;grid-template-columns:52px minmax(0,1fr);gap:8px 12px;align-items:center;padding:10px 0;border-bottom:1px solid var(--line)}
+.linkrow .face{width:52px;height:52px;margin:0}
+.linkacts{grid-column:1/-1;display:flex;gap:10px}
+.linkacts .btn{flex:1}
 .toast{position:fixed;left:16px;right:16px;bottom:calc(env(safe-area-inset-bottom) + 84px);display:flex;align-items:center;justify-content:space-between;gap:12px;max-width:440px;margin:0 auto;padding:12px 18px;border-radius:20px;background:var(--ink);color:var(--surface-100);z-index:9}
 .toast button{background:none;border:0;color:inherit;font:600 1rem var(--sans);text-decoration:underline;min-height:40px}
 
@@ -163,7 +168,9 @@ nav svg{width:25px;height:25px;fill:none;stroke:currentColor;stroke-width:1.5;st
 .home .stack{padding:0 8px}
 .leave{margin-left:8px;min-height:30px;padding:0 10px;border:1px solid var(--line-strong);border-radius:8px;background:var(--surface-200);color:var(--ink);font:600 .9rem var(--sans)}
 .poster{display:block;max-width:100%;max-height:52vh;margin:0 auto;border:1px solid var(--line)}
-.tools .btn{padding:0 16px}
+.tools .btn{padding:0 14px}
+.ln.past{stroke-dasharray:1 9}
+.lantern.past .flame{opacity:0}
 .twine{fill:none;stroke-width:1.3;stroke-linecap:round;opacity:.8}
 .rib{fill:none;stroke:var(--surface-100);stroke-width:.9;stroke-linecap:round}
 .lantern{fill:none;stroke-width:1.6;stroke-linejoin:round;stroke-linecap:round}

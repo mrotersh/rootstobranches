@@ -8,6 +8,7 @@ const AVATAR_NAMES = { rosa: 'Grandmother with a white bun', grace: 'Grandmother
   ines: 'Girl with red braids', jon: 'Boy with blond hair', ife: 'Baby with a hair bow', kai: 'Baby with dark hair', placeholder: 'No drawing' };
 const newPerson = () => ({ id: uid('p'), given: '', family: '', bornAs: '', birth: '', death: '', passed: false, livesIn: '', phone: '', email: '', story: '', source: '', photo: '', avatar: 'placeholder' });
 
+let branch = null; // whose side of the family the tree is showing; null means everyone
 let db = blank(), tab = 'home', view = null, undo = null, search = '', byPlace = false;
 const collapsed = new Set();
 let mine = null; // holds the real tree while the demo is showing
@@ -79,7 +80,8 @@ function render() {
   else if (tab === 'people') { main.innerHTML = peopleView(); }
   else {
     main.innerHTML = `<div class="view tree"><svg id="canvas" role="group" aria-label="Family tree. The People tab lists everyone."><g id="world"></g></svg>
-      <div class="tools"><button class="btn" data-act="fit">Whole tree</button><button class="btn" data-act="print">Print</button>${db.people[db.me] ? '<button class="btn" data-act="findme">Find me</button>' : ''}</div></div>`;
+      ${branch && db.people[branch] ? `<div class="branchbar"><span>${esc(branchName())}</span><button class="leave" data-act="everyone">Show everyone</button></div>` : ''}
+      <div class="tools"><button class="btn" data-act="branches">Branches</button><button class="btn" data-act="fit">Fit</button>${db.people[db.me] ? '<button class="btn" data-act="findme">Find me</button>' : ''}</div></div>`;
     drawTree();
     if (!view) fit(); else applyView();
     bindCanvas($('#canvas'));
@@ -107,9 +109,13 @@ function results() {
 function settingsView() {
   const size = pref('textSize') || '100';
   const textSize = `<div><label for="textSize">Text size</label><select id="textSize">${['100', '115', '130'].map(s => `<option value="${s}" ${s === size ? 'selected' : ''}>${s}%</option>`).join('')}</select></div>`;
-  if (mine) return `<div class="view"><div class="card"><h3>You are in the demo</h3><p>Nothing here is saved. Your own tree is untouched.</p><button class="btn primary block" data-act="leavedemo">Leave the demo</button></div><div class="card">${textSize}</div></div>`;
+  const sides = [...new Set([...(db.people[db.me] ? parentsOf(db, db.me) : []), ...(db.people[branch] ? [branch] : [])])];
+  const sideName = id => `${nameOf(id)}’s ${parentsOf(db, db.me).includes(id) ? 'side' : 'branch'}`;
+  const printCard = !Object.keys(db.people).length ? '' : `<div class="card"><h3>Print your tree</h3><p class="muted">Makes a picture you can print or save to Photos.</p>
+    <div class="stack"><button class="btn primary" data-act="print">Everyone</button>${sides.map(id => `<button class="btn" data-act="print" data-id="${id}">${esc(sideName(id))}</button>`).join('')}</div></div>`;
+  if (mine) return `<div class="view">${printCard}<div class="card"><h3>You are in the demo</h3><p>Nothing here is saved. Your own tree is untouched.</p><button class="btn primary block" data-act="leavedemo">Leave the demo</button></div><div class="card">${textSize}</div></div>`;
   const last = pref('lastBackup');
-  return `<div class="view">
+  return `<div class="view">${printCard}
     <div class="card"><h3>Back up</h3><p class="muted">${last ? 'Last backup made ' + esc(last) + '.' : 'No backup yet.'} A backup is the only other copy of your tree.</p>
       <div class="stack"><div><label for="pw">Password (optional)</label><input type="password" id="pw" autocomplete="new-password"></div>
       <p class="muted">If you forget this password, the backup cannot be opened.</p>
@@ -159,22 +165,26 @@ function vine(c, pts, curl) {
   return out;
 }
 function drawTree() {
-  const t = layoutTree(db, collapsed);
+  if (branch && !db.people[branch]) branch = null;
+  const t = layoutTree(branch ? onlyPeople(db, branchOf(db, branch)) : db, collapsed);
   places = new Map(t.nodes.map(n => [n.id, n]));
   let lines = '', knots = '';
-  const slot = {};
-  for (const u of t.unions) {
+  const slot = {}, hung = {};
+  for (const u of t.unions.slice().sort((a, b) => b.past - a.past)) {
     const c = `var(--b${u.color})`;
     const ps = u.partners.map(id => places.get(id)).sort((a, b) => a.x - b.x);
     const y = ps[0].y + NODE_H, row = ps[0].y;
     const apart = ps.length === 2 && ps[1].x - ps[0].x > NODE_W + PAIR_GAP + 1;
     const n = (slot[row] = (slot[row] || 0) + (apart ? 1 : 0));
     const kx = ps.reduce((s, p) => s + p.x + NODE_W / 2, 0) / ps.length;
-    const ky = y + 26 + (apart ? 12 * ((n % 3) || 3) : 0);
+    // one parent with children from different families: hang each family's lantern a little lower
+    const spot = row + ':' + Math.round(kx), below = u.children.length ? (hung[spot] = (hung[spot] || 0) + 1) - 1 : 0;
+    const ky = y + 26 + (apart ? 12 * ((n % 3) || 3) : 0) + 20 * below;
     if (ps.length === 2 || u.children.length || u.folded) {
       for (const p of ps) {
         const x = p.x + NODE_W / 2;
-        lines += vine(c, [[x, y], [x, ky], [x, ky], [kx, ky]], 0);
+        lines += u.past ? `<path class="ln past" style="stroke:${c}" d="M${x} ${y}C${x} ${ky} ${x} ${ky} ${kx} ${ky}"/>`
+          : vine(c, [[x, y], [x, ky], [x, ky], [kx, ky]], 0);
       }
     }
     for (const id of u.children) {
@@ -186,7 +196,7 @@ function drawTree() {
     }
     if (ps.length === 2 || u.children.length || u.folded) {
       const act = u.children.length || u.folded ? `data-knot="${u.id}" role="button" tabindex="0" aria-label="${u.folded ? 'Open' : 'Fold away'} this branch"` : '';
-      knots += `<g ${act}><circle cx="${kx}" cy="${ky}" r="18" fill="transparent"/><circle class="glow" style="fill:${c}" cx="${kx}" cy="${ky}" r="15"/><g class="lantern" style="stroke:${c}" transform="translate(${kx} ${ky})"><path d="M0-14v3M-3-9a3 3 0 0 1 6 0"/><path class="cap" style="fill:${c}" d="M-8-5L-4-9h8l4 4zM-5 10h10l2 3h-14z"/><path class="glass" d="M-6-5h12l-1.5 15h-9z"/><path class="flame" d="M0-2c3 3 2.5 6 0 7c-2.500-1-3-4 0-7z"/></g></g>`;
+      knots += `<g ${act}><circle cx="${kx}" cy="${ky}" r="18" fill="transparent"/><circle class="glow" style="fill:${c}" cx="${kx}" cy="${ky}" r="15"/><g class="lantern ${u.past ? 'past' : ''}" style="stroke:${c}" transform="translate(${kx} ${ky})"><path d="M0-14v3M-3-9a3 3 0 0 1 6 0"/><path class="cap" style="fill:${c}" d="M-8-5L-4-9h8l4 4zM-5 10h10l2 3h-14z"/><path class="glass" d="M-6-5h12l-1.5 15h-9z"/><path class="flame" d="M0-2c3 3 2.5 6 0 7c-2.500-1-3-4 0-7z"/></g></g>`;
     }
   }
   let nodes = '';
@@ -229,6 +239,12 @@ const asData = async url => {
 };
 function printableWorld() {
   const folded = [...collapsed], root = document.documentElement;
+  // away from the tree screen, draw it out of sight
+  let holder = null;
+  if (!$('#world')) {
+    document.body.insertAdjacentHTML('beforeend', '<svg id="offscreen" aria-hidden="true" width="10" height="10" style="position:fixed;left:-9999px;top:0"><g id="world"></g></svg>');
+    holder = $('#offscreen');
+  }
   collapsed.clear(); drawTree();
   root.classList.add('printing'); // parchment colours, even at night
   const world = $('#world'), copy = world.cloneNode(true), box = world.getBBox();
@@ -236,14 +252,19 @@ function printableWorld() {
   const props = ['fill', 'stroke', 'stroke-width', 'stroke-linecap', 'stroke-dasharray', 'opacity', 'font-family', 'font-size', 'font-weight', 'font-style', 'text-anchor'];
   from.forEach((el, i) => { const cs = getComputedStyle(el); for (const k of props) to[i].style.setProperty(k, cs.getPropertyValue(k)); });
   root.classList.remove('printing');
-  folded.forEach(id => collapsed.add(id)); drawTree(); applyView();
+  folded.forEach(id => collapsed.add(id));
+  if (holder) holder.remove(); else { drawTree(); applyView(); }
   copy.removeAttribute('transform');
   return { copy, box };
 }
-async function makePicture() {
+async function makePicture(side) {
   toast('Drawing your tree…');
   const [fell, garamond, art] = await Promise.all(['im-fell-english-latin-400-normal.woff2', 'eb-garamond-latin-400-normal.woff2', 'tree-art.webp'].map(asData));
+  const was = branch;
+  branch = side || null;
   const { copy, box } = printableWorld();
+  const label = branch ? branchName() : '';
+  branch = was;
   const xml = new XMLSerializer();
   const pad = 70, w = Math.max(box.width + pad * 2, 640), z = Math.max(1, w / 1300), head = 160 * z, h = box.height + head + pad * z;
   const k = Math.min(4, Math.sqrt(14e6 / (w * h)), 5000 / Math.max(w, h));
@@ -256,6 +277,7 @@ async function makePicture() {
     <image href="${art}" x="${38 * z}" y="${38 * z}" width="${62 * z}" height="${61 * z}" style="mix-blend-mode:multiply"/>
     <text x="${w / 2}" y="${104 * z}" text-anchor="middle" style="font:${Math.round(Math.min(46 * z, (w - 340) / (Math.max(db.title.length, 1) * .48)))}px Fell,Georgia,serif" fill="#2A2015">${esc(db.title)}</text>
     <text x="${w - 44}" y="${h - 40}" text-anchor="end" style="font:${17 * z}px Fell,Georgia,serif" fill="#5B4B33">Made by rootstobranches</text>
+    ${label ? `<text x="${w / 2}" y="${138 * z}" text-anchor="middle" style="font:${22 * z}px Fell,Georgia,serif" fill="#5B4B33">${esc(label)}</text>` : ''}
     <g transform="translate(${(w - box.width) / 2 - box.x} ${head - box.y})">${[...copy.children].map(el => xml.serializeToString(el)).join('')}</g></svg>`;
   const url = URL.createObjectURL(new Blob([svg], { type: 'image/svg+xml' }));
   const img = new Image();
@@ -287,15 +309,19 @@ const applyView = () => $('#world') && $('#world').setAttribute('transform', `tr
 function fit() {
   const el = $('#canvas');
   if (!el) return;
-  const W = el.clientWidth, H = el.clientHeight - 60;
+  const top = branch ? 46 : 0, W = el.clientWidth, H = el.clientHeight - 60 - top;
   const k = Math.max(.05, Math.min(1.1, (W - 24) / bounds.w, (H - 16) / bounds.h));
-  view = { k, x: (W - bounds.w * k) / 2 - bounds.x * k, y: (H - bounds.h * k) / 2 - bounds.y * k };
+  view = { k, x: (W - bounds.w * k) / 2 - bounds.x * k, y: top + (H - bounds.h * k) / 2 - bounds.y * k };
   applyView();
 }
 function centreOn(id) {
   const el = $('#canvas'), n = places.get(id);
   if (!el) return;
-  if (!n) { collapsed.clear(); drawTree(); if (places.has(id)) centreOn(id); return; }
+  if (!n) {
+    if (branch) { branch = null; view = null; render(); } else { collapsed.clear(); drawTree(); }
+    if (places.has(id)) centreOn(id);
+    return;
+  }
   view = { k: 1, x: el.clientWidth / 2 - (n.x + NODE_W / 2), y: el.clientHeight / 2 - (n.y + NODE_H / 2) };
   applyView();
 }
@@ -366,17 +392,69 @@ function openProfile(id) {
   const rel = relationLabel(db, db.me, id);
   const u = parentUnion(db, id);
   const kin = [
-    ...parentsOf(db, id).map(x => [x, 'Parent']), ...partnersOf(db, id).map(x => [x, 'Partner']),
-    ...siblingsOf(db, id).map(x => [x, 'Sibling']), ...childrenOf(db, id).map(x => [x, 'Child'])];
+    ...parentsOf(db, id).map(x => [x, 'Parent']),
+    ...stepParentsOf(db, id).map(x => [x, parentsOf(db, id).some(p => partnersOf(db, p).includes(x) && !pastPartners(db, p, x)) ? 'Parent’s partner' : 'Parent’s past partner']),
+    ...partnersOf(db, id).map(x => [x, pastPartners(db, id, x) ? 'Past partner' : 'Partner']),
+    ...[...siblingsOf(db, id), ...halfSiblingsOf(db, id)].map(x => [x, 'Sibling']), ...stepSiblingsOf(db, id).map(x => [x, 'Family']),
+    ...childrenOf(db, id).map(x => [x, 'Child']), ...stepChildrenOf(db, id).map(x => [x, 'Partner’s child'])];
   const row = (label, value, href) => value ? `<div class="row"><span>${label}</span><span>${href ? `<a href="${esc(href)}">${esc(value)}</a>` : esc(value)}</span></div>` : '';
   sheet(`<div class="hero" style="--hero:${u ? `var(--t${u.color})` : 'var(--surface-300)'}">${face(p, 'big')}</div>
     <div class="names"><h2>${esc(fullName(p))}</h2>${p.bornAs ? `<em>née ${esc(p.bornAs)}</em>` : ''}<div class="muted">${esc(years(p))}</div>${rel ? `<span class="chip">${esc(rel)}</span>` : ''}</div>
     ${p.story ? `<h3>Story</h3><p class="story">${esc(p.story)}</p>` : ''}
     <div class="rows">${row('Born', p.birth)}${row('Died', p.death)}${row('Lives in', p.livesIn)}${row('Phone', p.phone, p.phone && 'tel:' + p.phone.replace(/[^\d+]/g, ''))}${row('Email', p.email, p.email && 'mailto:' + encodeURIComponent(p.email).replace('%40', '@'))}${row('Source', p.source)}</div>
     ${kin.length ? `<h3>Family</h3><div class="kin">${kin.map(([x, label]) => `<button data-act="open" data-id="${x}">${face(db.people[x])}<b>${esc(db.people[x].given || db.people[x].family)}</b><br>${label}</button>`).join('')}</div>` : ''}
-    <div class="stack"><div class="pair"><button class="btn primary" data-act="relative" data-id="${id}">Add a relative</button><button class="btn" data-act="edit" data-id="${id}">Edit</button></div>
+    <div class="stack">${linksOf(id).length ? `<button class="btn" data-act="links" data-id="${id}">Change or remove links</button>` : ''}<div class="pair"><button class="btn primary" data-act="relative" data-id="${id}">Add a relative</button><button class="btn" data-act="edit" data-id="${id}">Edit</button></div>
+    <button class="btn" data-act="branch" data-id="${id}">Show only their branch</button>
     ${db.me !== id ? `<button class="btn" data-act="thisisme" data-id="${id}">This is me</button>` : ''}
     <p class="muted" style="text-align:center">Saved only on this phone.</p></div>`, fullName(p));
+}
+
+/* ---------- links between people ---------- */
+const linksOf = id => [
+  ...parentsOf(db, id).map(x => [x, 'Parent']),
+  ...partnersOf(db, id).map(x => [x, pastPartners(db, id, x) ? 'Past partner' : 'Partner']),
+  ...[...siblingsOf(db, id), ...halfSiblingsOf(db, id)].map(x => [x, 'Sibling']),
+  ...childrenOf(db, id).map(x => [x, 'Child'])];
+const unionOfPair = (a, b) => db.unions.find(u => u.partners.includes(a) && u.partners.includes(b));
+const andList = ids => ids.map(nameOf).join(', ').replace(/, ([^,]*)$/, ' and $1');
+
+function openLinks(id) {
+  sheet(`<div class="stack"><h2>${esc(nameOf(id))}’s links</h2><p class="muted">Removing a link keeps both people in your tree.</p>
+    ${linksOf(id).map(([x, role]) => {
+      const partner = role === 'Partner' || role === 'Past partner';
+      return `<div class="linkrow">${face(db.people[x])}<div><b>${esc(fullName(db.people[x]))}</b><br><span class="muted">${role}</span></div>
+        <div class="linkacts">${partner ? `<button class="btn" data-act="past" data-id="${id}" data-other="${x}">${role === 'Partner' ? 'Mark as past' : 'Mark as current'}</button>` : ''}
+        <button class="btn" data-act="unlink" data-id="${id}" data-other="${x}" data-role="${partner ? 'partner' : role.toLowerCase()}" aria-label="Remove link to ${esc(fullName(db.people[x]))}">Remove</button></div></div>`;
+    }).join('')}</div>`, 'Links');
+}
+
+function unlink(id, other, role) {
+  const a = nameOf(id), b = nameOf(other);
+  const change = fn => async () => {
+    closeSheet(); undo = JSON.stringify(db); fn(); view = null;
+    await save(); render(); toast('Link removed.', 'undo');
+  };
+  if (role === 'partner') {
+    const u = unionOfPair(id, other);
+    if (!u.children.length) return ask(`Unlink ${a} and ${b}?`, 'They will no longer be shown as partners. Both stay in your tree.', 'Unlink', change(() => unlinkPartners(db, u.id, id)));
+    sheet(`<div class="stack"><h2>${esc(`Unlink ${a} and ${b}?`)}</h2>
+      <p>They share ${esc(andList(u.children))}. Who should stay linked as the parent?</p>
+      <button class="btn" id="keepA">${esc(a)}</button><button class="btn" id="keepB">${esc(b)}</button>
+      <p class="muted">Were they together once? Choose “Mark as past” instead, and both stay parents.</p>
+      <button class="btn" data-act="close">Cancel</button></div>`, 'Unlink partners');
+    $('#keepA').onclick = change(() => unlinkPartners(db, u.id, id));
+    $('#keepB').onclick = change(() => unlinkPartners(db, u.id, other));
+    return;
+  }
+  if (role === 'sibling') {
+    const shared = parentsOf(db, id).filter(p => parentsOf(db, other).includes(p)), rest = parentsOf(db, other).filter(p => !shared.includes(p));
+    return ask(`Unlink ${b}?`, `${b} will no longer be shown as a child of ${andList(shared)}.${rest.length ? ` ${andList(rest)} stays as a parent.` : ''} Everyone stays in your tree.`,
+      'Unlink', change(() => shared.forEach(p => unlinkChild(db, other, p))));
+  }
+  const child = role === 'child' ? other : id, parent = role === 'child' ? id : other;
+  const rest = parentsOf(db, child).filter(p => p !== parent);
+  ask(`Unlink ${a} and ${b}?`, `${nameOf(child)} will no longer be shown as ${nameOf(parent)}’s child.${rest.length ? ` ${andList(rest)} stays as a parent.` : ''} Everyone stays in your tree.`,
+    'Unlink', change(() => unlinkChild(db, child, parent)));
 }
 
 function openForm(person, link) {
@@ -413,10 +491,23 @@ async function submitForm() {
   if (link) link.apply(p.id);
   if (isNew && !db.me && !link) db.me = p.id;
   closeSheet();
-  if (isNew) { view = null; collapsed.clear(); if (tab === 'home') tab = 'tree'; }
+  if (isNew) { view = null; collapsed.clear(); showIfHidden(p.id); if (tab === 'home') tab = 'tree'; }
   await save();
   render();
   if (!isNew) openProfile(p.id);
+}
+
+/* ---------- one side of the family at a time ---------- */
+const branchName = () => db.people[branch] ? `${nameOf(branch)}’s ${parentsOf(db, db.me).includes(branch) ? 'side' : 'branch'}` : '';
+const showIfHidden = id => { if (branch && !branchOf(db, branch).has(id)) branch = null; };
+function openBranches() {
+  const me = db.people[db.me], parents = me ? parentsOf(db, db.me) : [];
+  const pick = (id, label) => `<button class="btn ${branch === id ? 'primary' : ''}" data-act="branch" data-id="${id}">${esc(label)}</button>`;
+  sheet(`<div class="stack"><h2>Which part of the tree?</h2>
+    <button class="btn ${branch ? '' : 'primary'}" data-act="everyone">Everyone</button>
+    ${parents.map(p => pick(p, nameOf(p) + '’s side')).join('')}
+    ${parents.length < 2 ? `<p class="muted">${me ? 'Add your parents to see each side on its own.' : 'Open your own card and choose “This is me” to see your two sides.'}</p>` : ''}
+    <p class="muted">For anyone else, tap their card and choose “Show only their branch”.</p></div>`, 'Branches');
 }
 
 /* ---------- relationships ---------- */
@@ -426,10 +517,12 @@ const nameOf = id => db.people[id].given || db.people[id].family;
 
 function openRelative(id) {
   const u = parentUnion(db, id);
-  const options = [['parent', 'A parent', !u || u.partners.length < 2], ['partner', 'A partner', true], ['child', 'A child', true], ['sibling', 'A brother or sister', !!u]];
+  const parents = parentsOf(db, id);
+  const options = [['parent', 'A parent', !u || u.partners.length < 2], ['partner', 'A partner', true], ['child', 'A child', true], ['sibling', 'A brother or sister', !!u],
+    ['parentpartner', 'A parent’s partner', !!parents.length]];
   sheet(`<div class="stack"><h2>Who are you adding for ${esc(nameOf(id))}?</h2>
     ${options.filter(o => o[2]).map(o => `<button class="btn" data-act="kind" data-id="${id}" data-kind="${o[0]}">${o[1]}</button>`).join('')}
-    ${u ? '' : '<p class="muted">To add a brother or sister, add a parent first.</p>'}</div>`, 'Add a relative');
+    ${u ? '' : '<p class="muted">To add a brother, sister or parent’s partner, add a parent first.</p>'}</div>`, 'Add a relative');
 }
 
 function canLink(kind, id, other) {
@@ -438,7 +531,8 @@ function canLink(kind, id, other) {
   if (kind === 'parent') return !parentsOf(db, id).includes(other) && !wouldLoop(db, other, id);
   if (kind === 'partner') return !partnersOf(db, id).includes(other) && !ancestors(db, id).has(other) && !ancestors(db, other).has(id);
   if (kind === 'child') return !parentUnion(db, other) && !wouldLoop(db, id, other);
-  return !parentUnion(db, other) && !!u && !u.partners.some(p => wouldLoop(db, p, other));
+  if (kind === 'parentpartner') return !parentsOf(db, id).includes(other) && !stepParentsOf(db, id).includes(other) && !ancestors(db, id).has(other) && !ancestors(db, other).has(id);
+  return !parentUnion(db, other) && !!u && ![...u.partners, ...stepParentsOf(db, id)].some(p => wouldLoop(db, p, other));
 }
 
 function openKind(kind, id) {
@@ -448,19 +542,35 @@ function openKind(kind, id) {
   let extra = '';
   if (kind === 'partner' && solo) extra = `<label class="check"><input type="checkbox" id="alsoParent"> Also a parent of ${esc(solo.children.map(nameOf).join(', '))}</label>`;
   if (kind === 'child' && mine.some(u => u.partners.length === 2)) extra = `<div><label for="which">The other parent</label><select id="which">${mine.filter(u => u.partners.length === 2).map(u => `<option value="${u.id}">${esc(nameOf(u.partners.find(x => x !== id)))}</option>`).join('')}<option value="">Not in the tree</option></select></div>`;
-  const word = { parent: 'parent', partner: 'partner', child: 'child', sibling: 'brother or sister' }[kind];
+  // blended families: ask who the new person is connected through
+  if (kind === 'parentpartner') extra = `<div><label for="via">Partner of</label><select id="via">${parentsOf(db, id).map(x => `<option value="${x}">${esc(nameOf(x))}</option>`).join('')}</select></div>`;
+  if (kind === 'sibling') {
+    const pair = parentsOf(db, id), name = x => nameOf(x);
+    const choices = [['same', pair.map(name).join(' and ')],
+      ...pair.map(x => [x, pair.length === 2 ? `${name(x)}, not ${name(pair.find(y => y !== x))}` : `${name(x)}, with a different other parent`]),
+      ...stepParentsOf(db, id).map(x => [x, `${name(x)}, not ${pair.map(name).join(' or ')}`])];
+    extra = `<div><label for="via">Whose child are they?</label><select id="via">${choices.map(c => `<option value="${c[0]}">${esc(c[1])}</option>`).join('')}</select></div>`;
+  }
+  const word = WORDS[kind].toLowerCase();
   sheet(`<div class="stack"><h2>Add a ${word}</h2>${extra}
     <button class="btn primary" data-act="newlink" data-id="${id}" data-kind="${kind}">Someone new</button>
     ${others.length ? `<div><label for="existing">Or someone already in the tree</label><select id="existing">${others.map(p => `<option value="${p.id}">${esc(fullName(p))}</option>`).join('')}</select></div>
     <button class="btn" data-act="oldlink" data-id="${id}" data-kind="${kind}">Connect them</button>` : ''}</div>`, 'Add a ' + word);
 }
 
+const WORDS = { parent: 'Parent', partner: 'Partner', child: 'Child', sibling: 'Brother or sister', parentpartner: 'Parent’s partner' };
 function linker(kind, id) {
+  const via = $('#via') && $('#via').value;
   const also = $('#alsoParent') && $('#alsoParent').checked;
   const which = $('#which') ? $('#which').value : null;
   return other => {
     const u = parentUnion(db, id);
-    if (kind === 'parent') { u ? u.partners.push(other) : addUnion([other], [id]); }
+    if (kind === 'parentpartner') { if (!partnersOf(db, via).includes(other)) addUnion([via, other]); }
+    else if (kind === 'sibling' && via && via !== 'same') {
+      // that person's children from elsewhere get their own family
+      (unionsOf(db, via).find(x => x.partners.length === 1 && x !== u) || addUnion([via])).children.push(other);
+    }
+    else if (kind === 'parent') { u ? u.partners.push(other) : addUnion([other], [id]); }
     else if (kind === 'sibling') u.children.push(other);
     else if (kind === 'partner') {
       const solo = unionsOf(db, id).find(x => x.partners.length === 1);
@@ -551,7 +661,7 @@ async function shareBackup() {
 function confirmRestore(tree) {
   const n = Object.keys(tree.people).length;
   ask('Replace your tree?', `The backup has ${n} ${n === 1 ? 'person' : 'people'}. The tree on this phone will be replaced.`, 'Replace it', async () => {
-    db = tree; view = null; collapsed.clear(); tab = 'tree'; await save(); render(); toast('Backup restored.');
+    db = tree; branch = null; view = null; collapsed.clear(); tab = 'tree'; await save(); render(); toast('Backup restored.');
   });
 }
 async function restore(file) {
@@ -599,23 +709,36 @@ const actions = {
       ${me ? `<button class="btn primary" data-act="relative" data-id="${me.id}">A relative of mine</button>` : ''}
       <button class="btn" data-act="first">Someone not connected yet</button><button class="btn" data-act="close">Pick a person on the tree instead</button></div>`, 'Add someone');
   },
-  sample: () => { mine = mine || db; db = sample(); view = null; undo = null; collapsed.clear(); tab = 'tree'; closeSheet(); render(); toast('This is a demo. Nothing here is saved.'); },
-  leavedemo: () => { db = mine; mine = null; view = null; undo = null; collapsed.clear(); tab = 'home'; $('#toast').hidden = true; closeSheet(); render(); },
-  print: () => makePicture().catch(() => toast('The picture could not be made.')),
+  sample: () => { branch = null; mine = mine || db; db = sample(); view = null; undo = null; collapsed.clear(); tab = 'tree'; closeSheet(); render(); toast('This is a demo. Nothing here is saved.'); },
+  leavedemo: () => { branch = null; db = mine; mine = null; view = null; undo = null; collapsed.clear(); tab = 'home'; $('#toast').hidden = true; closeSheet(); render(); },
+  print: el => makePicture(el.dataset.id).catch(() => toast('The picture could not be made.')),
   sharepicture: () => shareFile(picture),
   close: closeSheet,
+  links: el => openLinks(el.dataset.id),
+  unlink: el => unlink(el.dataset.id, el.dataset.other, el.dataset.role),
+  past: async el => {
+    const u = unionOfPair(el.dataset.id, el.dataset.other);
+    if (u.past) delete u.past; else u.past = true;
+    await save(); render(); openLinks(el.dataset.id);
+  },
+  branches: openBranches,
+  branch: el => { branch = el.dataset.id; collapsed.clear(); view = null; tab = 'tree'; closeSheet(); render(); },
+  everyone: () => { branch = null; view = null; closeSheet(); render(); },
   open: el => openProfile(el.dataset.id),
   edit: el => openForm(db.people[el.dataset.id]),
   relative: el => openRelative(el.dataset.id),
   kind: el => openKind(el.dataset.kind, el.dataset.id),
   newlink: el => {
     const { kind, id } = el.dataset;
+    const full = !$('#via') || $('#via').value === 'same';
     const apply = linker(kind, id), p = newPerson();
-    if (kind === 'child' || kind === 'sibling') p.family = db.people[id].family;
-    openForm(p, { apply, label: `${{ parent: 'Parent', partner: 'Partner', child: 'Child', sibling: 'Brother or sister' }[kind]} of ${fullName(db.people[id])}` });
+    if (kind === 'child' || (kind === 'sibling' && full)) p.family = db.people[id].family;
+    openForm(p, { apply, label: `${WORDS[kind]} of ${fullName(db.people[id])}` });
   },
   oldlink: async el => {
-    linker(el.dataset.kind, el.dataset.id)($('#existing').value);
+    const other = $('#existing').value;
+    linker(el.dataset.kind, el.dataset.id)(other);
+    showIfHidden(other);
     closeSheet(); view = null; collapsed.clear(); await save(); render(); toast('Connected.');
   },
   thisisme: async el => { db.me = el.dataset.id; await save(); render(); openProfile(el.dataset.id); },
@@ -632,7 +755,7 @@ const actions = {
   backup: () => prepareBackup().catch(() => toast('The backup could not be made.')),
   share: shareBackup,
   erase: () => ask('Erase everything?', 'Every person and photo will be removed from this phone. Only a backup file can bring them back.', 'Erase everything', async () => {
-    db = blank(); view = null; collapsed.clear(); tab = 'home'; await save(); render();
+    db = blank(); branch = null; view = null; collapsed.clear(); tab = 'home'; await save(); render();
   }),
 };
 

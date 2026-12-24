@@ -9,6 +9,61 @@ const childrenOf = (db, id) => unionsOf(db, id).flatMap(u => u.children);
 const partnersOf = (db, id) => unionsOf(db, id).flatMap(u => u.partners.filter(p => p !== id));
 const siblingsOf = (db, id) => (parentUnion(db, id) || { children: [] }).children.filter(c => c !== id);
 
+/* blended families, worked out from who is a partner of whom */
+const unique = list => [...new Set(list)];
+const stepParentsOf = (db, id) => unique(parentsOf(db, id).flatMap(p => partnersOf(db, p))).filter(x => !parentsOf(db, id).includes(x));
+const halfSiblingsOf = (db, id) => unique(parentsOf(db, id).flatMap(p => childrenOf(db, p))).filter(x => x !== id && !siblingsOf(db, id).includes(x));
+const stepSiblingsOf = (db, id) => {
+  const known = [id, ...siblingsOf(db, id), ...halfSiblingsOf(db, id)];
+  return unique(stepParentsOf(db, id).flatMap(p => childrenOf(db, p))).filter(x => !known.includes(x));
+};
+const stepChildrenOf = (db, id) => unique(partnersOf(db, id).flatMap(p => childrenOf(db, p))).filter(x => !childrenOf(db, id).includes(x));
+
+const pastPartners = (db, a, b) => db.unions.some(u => u.past && u.partners.includes(a) && u.partners.includes(b));
+
+/* Removing a link never removes a person. */
+const tidyUnions = db => { db.unions = db.unions.filter(u => u.partners.length && (u.partners.length === 2 || u.children.length)); };
+const soloUnion = (db, id, except) => db.unions.find(u => u !== except && u.partners.length === 1 && u.partners[0] === id);
+function unlinkChild(db, child, parent) {
+  const u = db.unions.find(x => x.children.includes(child) && x.partners.includes(parent));
+  if (!u) return;
+  u.children = u.children.filter(c => c !== child);
+  const other = u.partners.find(p => p !== parent); // stays their parent
+  if (other) {
+    let solo = soloUnion(db, other, u);
+    if (!solo) db.unions.push(solo = { id: 'u' + Math.random().toString(36).slice(2, 10), partners: [other], children: [], color: u.color });
+    solo.children.push(child);
+  }
+  tidyUnions(db);
+}
+/* keep = the partner any shared children stay with. */
+function unlinkPartners(db, unionId, keep) {
+  const u = db.unions.find(x => x.id === unionId);
+  if (!u) return;
+  const solo = soloUnion(db, keep, u);
+  if (solo) { solo.children.push(...u.children); u.children = []; }
+  u.partners = u.children.length ? [keep] : [];
+  delete u.past;
+  tidyUnions(db);
+}
+
+/* One side of the family: the person, everyone above them, everyone descended from any of those, and their partners */
+function branchOf(db, root) {
+  const blood = new Set(ancestors(db, root).keys());
+  for (const id of blood) for (const c of childrenOf(db, id)) blood.add(c);
+  const shown = new Set(blood);
+  for (const id of blood) for (const p of partnersOf(db, id)) shown.add(p);
+  return shown;
+}
+function onlyPeople(db, keep) {
+  const people = {};
+  for (const id of keep) if (db.people[id]) people[id] = db.people[id];
+  const unions = db.unions
+    .map(u => Object.assign({}, u, { partners: u.partners.filter(p => people[p]), children: u.children.filter(c => people[c]) }))
+    .filter(u => u.partners.length);
+  return Object.assign({}, db, { people, unions });
+}
+
 /* id -> number of generations up, including the person at 0 */
 function ancestors(db, id) {
   const seen = new Map([[id, 0]]), queue = [id];
@@ -46,7 +101,7 @@ function relationLabel(db, me, other) {
   if (me === other) return 'You';
   const blood = bloodRelation(db, me, other);
   if (blood) return 'Your ' + blood;
-  if (partnersOf(db, me).includes(other)) return 'Your partner';
+  if (partnersOf(db, me).includes(other)) return pastPartners(db, me, other) ? 'Your past partner' : 'Your partner';
   for (const p of partnersOf(db, other)) {
     const r = bloodRelation(db, me, p);
     if (r && r !== 'self') return 'Your ' + r + '’s partner';
@@ -97,7 +152,7 @@ function layoutTree(db, collapsed) {
   const hidden = hiddenPeople(db, collapsed);
   const ids = Object.keys(db.people).filter(id => !hidden.has(id));
   const unions = db.unions
-    .map(u => ({ id: u.id, color: u.color, partners: u.partners.filter(p => !hidden.has(p)),
+    .map(u => ({ id: u.id, color: u.color, past: !!u.past, partners: u.partners.filter(p => !hidden.has(p)),
       children: u.children.filter(c => !hidden.has(c)), folded: collapsed.has(u.id) ? countHidden(db, u, hidden) : 0 }))
     .filter(u => u.partners.length);
 
@@ -230,6 +285,7 @@ function cleanDb(raw) {
     const partners = [...new Set(u.partners.filter(has))].slice(0, 2);
     if (!partners.length) continue;
     const union = { id: u.id, partners, children: [], color: Math.abs(u.color | 0) % 5 };
+    if (u.past === true && partners.length === 2) union.past = true;
     db.unions.push(union);
     for (const c of u.children) {
       if (!has(c) || taken.has(c) || partners.some(p => wouldLoop(db, p, c))) continue;
@@ -240,4 +296,4 @@ function cleanDb(raw) {
   return db;
 }
 
-if (typeof module !== 'undefined') module.exports = { layoutTree, cleanDb, relationLabel, wouldLoop, NODE_W, NODE_H };
+if (typeof module !== 'undefined') module.exports = { unlinkChild, unlinkPartners, layoutTree, cleanDb, branchOf, onlyPeople, stepParentsOf, stepSiblingsOf, halfSiblingsOf, pastPartners, relationLabel, wouldLoop, NODE_W, NODE_H };
