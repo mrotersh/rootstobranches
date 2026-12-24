@@ -193,17 +193,24 @@ function drawTree() {
   for (const n of t.nodes) {
     const p = db.people[n.id], me = db.me === p.id, cx = NODE_W / 2, c = ringColor(p.id);
     const name = p.given || p.family || 'Unnamed';
+    const cut = (t, max) => esc(t.length > max ? t.slice(0, max - 1) + '…' : t);
+    const last = p.given ? p.family : '';
+    // first name, family name, maiden name, years: each takes a line only if it is filled in
+    let y = 94;
+    const words = [`<text class="nm" x="${cx}" y="${y}">${cut(name, 11)}</text>`];
+    if (last) words.push(`<text class="ln2" x="${cx}" y="${y += 15}">${cut(last, 14)}</text>`);
+    if (p.bornAs) words.push(`<text class="nee" x="${cx}" y="${y += 13}">${cut('née ' + p.bornAs, 17)}</text>`);
+    words.push(`<text class="yr" x="${cx}" y="${y + 16}">${esc(years(p).slice(0, 18))}</text>`);
     const pic = p.photo
       ? `<image href="${p.photo}" x="${cx - 30}" y="10" width="60" height="60" preserveAspectRatio="xMidYMid slice" clip-path="url(#round)"/>`
       : `<svg x="${cx - 30}" y="10" width="60" height="60" viewBox="0 0 120 120"><use href="#av-${p.avatar}"/></svg>`;
-    nodes += `<g class="node ${me ? 'me' : ''}" data-person="${p.id}" role="button" tabindex="0" aria-label="${esc(fullName(p) + ' ' + years(p))}" transform="translate(${n.x} ${n.y})">
+    nodes += `<g class="node ${me ? 'me' : ''}" data-person="${p.id}" role="button" tabindex="0" aria-label="${esc([fullName(p), p.bornAs && 'née ' + p.bornAs, years(p)].filter(Boolean).join(' '))}" transform="translate(${n.x} ${n.y})">
       ${me ? `<rect class="halo" x="-6" y="-6" width="${NODE_W + 12}" height="${NODE_H + 12}" rx="28"/>` : ''}
       <path class="box" d="M0 ${NODE_W / 2}A${NODE_W / 2} ${NODE_W / 2} 0 0 1 ${NODE_W} ${NODE_W / 2}V${NODE_H - 8}Q${NODE_W} ${NODE_H} ${NODE_W - 8} ${NODE_H}H8Q0 ${NODE_H} 0 ${NODE_H - 8}Z"/>
       <circle cx="${cx}" cy="40" r="33" fill="none" style="stroke:${c};stroke-width:3"/>
       ${p.passed || p.death ? `<circle cx="${cx}" cy="40" r="37" fill="none" style="stroke:${c};stroke-width:1.2"/>` : ''}
       ${pic}
-      <text class="nm" x="${cx}" y="94">${esc(name.length > 11 ? name.slice(0, 10) + '…' : name)}</text>
-      <text class="yr" x="${cx}" y="111">${esc(years(p).slice(0, 18))}</text>
+      ${words.join('')}
       ${me ? `<g class="youtag"><rect x="${cx - 22}" y="-14" width="44" height="22" rx="11"/><text x="${cx}" y="1">You</text></g>` : ''}
     </g>`;
   }
@@ -226,21 +233,11 @@ function printableWorld() {
   root.classList.add('printing'); // parchment colours, even at night
   const world = $('#world'), copy = world.cloneNode(true), box = world.getBBox();
   const from = world.querySelectorAll('*'), to = copy.querySelectorAll('*');
-  const props = ['fill', 'stroke', 'stroke-width', 'stroke-linecap', 'stroke-dasharray', 'opacity', 'font-family', 'font-size', 'font-weight', 'text-anchor'];
+  const props = ['fill', 'stroke', 'stroke-width', 'stroke-linecap', 'stroke-dasharray', 'opacity', 'font-family', 'font-size', 'font-weight', 'font-style', 'text-anchor'];
   from.forEach((el, i) => { const cs = getComputedStyle(el); for (const k of props) to[i].style.setProperty(k, cs.getPropertyValue(k)); });
   root.classList.remove('printing');
   folded.forEach(id => collapsed.add(id)); drawTree(); applyView();
   copy.removeAttribute('transform');
-  // paper has no profile to tap, so add family names to the cards
-  copy.querySelectorAll('[data-person]').forEach(node => {
-    const p = db.people[node.dataset.person], name = node.querySelector('.nm'), when = node.querySelector('.yr');
-    if (!p.family || !p.given) return;
-    const last = name.cloneNode(true);
-    name.setAttribute('y', 90); last.setAttribute('y', 105); when.setAttribute('y', 118);
-    last.style.fontSize = '13px';
-    last.textContent = p.family.length > 14 ? p.family.slice(0, 13) + '…' : p.family;
-    node.insertBefore(last, when);
-  });
   return { copy, box };
 }
 async function makePicture() {
@@ -373,7 +370,7 @@ function openProfile(id) {
     ...siblingsOf(db, id).map(x => [x, 'Sibling']), ...childrenOf(db, id).map(x => [x, 'Child'])];
   const row = (label, value, href) => value ? `<div class="row"><span>${label}</span><span>${href ? `<a href="${esc(href)}">${esc(value)}</a>` : esc(value)}</span></div>` : '';
   sheet(`<div class="hero" style="--hero:${u ? `var(--t${u.color})` : 'var(--surface-300)'}">${face(p, 'big')}</div>
-    <div class="names"><h2>${esc(fullName(p))}</h2>${p.bornAs ? `<em>born ${esc(p.bornAs)}</em>` : ''}<div class="muted">${esc(years(p))}</div>${rel ? `<span class="chip">${esc(rel)}</span>` : ''}</div>
+    <div class="names"><h2>${esc(fullName(p))}</h2>${p.bornAs ? `<em>née ${esc(p.bornAs)}</em>` : ''}<div class="muted">${esc(years(p))}</div>${rel ? `<span class="chip">${esc(rel)}</span>` : ''}</div>
     ${p.story ? `<h3>Story</h3><p class="story">${esc(p.story)}</p>` : ''}
     <div class="rows">${row('Born', p.birth)}${row('Died', p.death)}${row('Lives in', p.livesIn)}${row('Phone', p.phone, p.phone && 'tel:' + p.phone.replace(/[^\d+]/g, ''))}${row('Email', p.email, p.email && 'mailto:' + encodeURIComponent(p.email).replace('%40', '@'))}${row('Source', p.source)}</div>
     ${kin.length ? `<h3>Family</h3><div class="kin">${kin.map(([x, label]) => `<button data-act="open" data-id="${x}">${face(db.people[x])}<b>${esc(db.people[x].given || db.people[x].family)}</b><br>${label}</button>`).join('')}</div>` : ''}
@@ -391,14 +388,18 @@ function openForm(person, link) {
     <div style="text-align:center" id="preview">${face(editing.p, 'big')}</div>
     <div class="pair"><label class="btn">Add a photo<input type="file" id="photo" accept="image/*"></label><button type="button" class="btn" data-act="nophoto">Remove photo</button></div>
     <details><summary class="btn block">Or pick a drawing</summary><div class="avatars">${AVATARS.map(a => `<button type="button" data-act="avatar" data-id="${a}" aria-label="${AVATAR_NAMES[a]}" aria-pressed="${a === person.avatar}"><svg viewBox="0 0 120 120"><use href="#av-${a}"/></svg></button>`).join('')}</div></details>
-    ${field('given', 'First name')}${field('family', 'Last name')}${field('bornAs', 'Born as (if their name changed)')}
+    ${field('given', 'First name')}${field('family', 'Last name')}${field('bornAs', 'Maiden name (or name at birth)')}
     ${field('birth', 'Born', 'text', 'placeholder="1946 or 12 May 1946"')}
     <label class="check"><input type="checkbox" id="f-passed" ${person.passed || person.death ? 'checked' : ''}> Has passed away</label>
     ${field('death', 'Died')}${field('livesIn', 'Lives in', 'text', 'placeholder="Town or city"')}${field('phone', 'Phone', 'tel')}${field('email', 'Email', 'email', 'autocapitalize="off"')}
     <div><label for="f-story">Story and notes</label><textarea id="f-story" data-f="story" maxlength="${FIELDS.story}">${esc(person.story)}</textarea></div>
     ${field('source', 'How do you know this?', 'text', 'placeholder="Told by Grandma, birth certificate"')}
-    <button class="btn primary" type="submit">Save</button>
-    ${isNew ? '' : `<button class="btn danger" type="button" data-act="delete" data-id="${person.id}">Delete this person</button>`}</form>`, isNew ? 'Add a person' : 'Edit person');
+    ${isNew ? '' : `<div class="far"><button class="btn danger block" type="button" data-act="delete" data-id="${person.id}">Delete this person</button></div>`}</form>`, isNew ? 'Add a person' : 'Edit person');
+  // Save stays at the top of the card while you scroll, a long way from Delete
+  const head = $('.sheet-head');
+  head.classList.add('editing');
+  head.querySelector('.close').textContent = 'Cancel';
+  head.insertAdjacentHTML('beforeend', '<button class="btn primary" type="submit" form="form">Save</button>');
   $('#form').onsubmit = e => { e.preventDefault(); submitForm(); };
 }
 

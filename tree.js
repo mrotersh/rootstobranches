@@ -1,6 +1,6 @@
 'use strict';
 /* Pure data helpers and tree layout. No DOM in here. */
-const NODE_W = 92, NODE_H = 122, PAIR_GAP = 12, BLOCK_GAP = 28, ROW = 220;
+const NODE_W = 92, NODE_H = 144, PAIR_GAP = 12, BLOCK_GAP = 28, ROW = 242;
 
 const parentUnion = (db, id) => db.unions.find(u => u.children.includes(id));
 const unionsOf = (db, id) => db.unions.filter(u => u.partners.includes(id));
