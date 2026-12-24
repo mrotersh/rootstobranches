@@ -156,19 +156,35 @@ function layoutTree(db, collapsed) {
       children: u.children.filter(c => !hidden.has(c)), folded: collapsed.has(u.id) ? countHidden(db, u, hidden) : 0 }))
     .filter(u => u.partners.length);
 
-  /* generations */
-  const gen = new Map(ids.map(id => [id, 0]));
-  for (let pass = 0, changed = true; changed && pass < ids.length + 8; pass++) {
+  /* generations: partners share a row, children sit one row below their parents (so brothers and sisters are level).
+     Join people into groups one link at a time, each person remembering how many rows they are below the group's leader. */
+  const lead = new Map(ids.map(id => [id, id])), below = new Map(ids.map(id => [id, 0]));
+  const find = id => {
+    const up = lead.get(id);
+    if (up === id) return id;
+    const top = find(up);
+    if (up !== top) below.set(id, below.get(id) + below.get(up));
+    lead.set(id, top);
+    return top;
+  };
+  const join = (a, b, step) => { // b belongs `step` rows below a
+    const ta = find(a), tb = find(b);
+    if (ta === tb) return;
+    lead.set(tb, ta);
+    below.set(tb, below.get(a) + step - below.get(b));
+  };
+  // blood lines first, so a couple from different generations is the link that gives way
+  for (const u of unions) for (const c of u.children) for (const p of u.partners) join(p, c, 1);
+  for (const u of unions) for (const p of u.partners) join(u.partners[0], p, 0);
+  const top = new Map();
+  for (const id of ids) { const t = find(id); top.set(t, Math.min(top.has(t) ? top.get(t) : 0, below.get(id))); }
+  const gen = new Map(ids.map(id => [id, below.get(id) - top.get(find(id))]));
+  // whatever happens, a child is drawn below both parents
+  for (let pass = 0, changed = true; changed && pass < ids.length; pass++) {
     changed = false;
-    const set = (id, v) => { if (gen.get(id) < v) { gen.set(id, v); changed = true; } };
     for (const u of unions) {
       const g = Math.max(...u.partners.map(p => gen.get(p)));
-      u.partners.forEach(p => set(p, g));
-      u.children.forEach(c => set(c, g + 1));
-    }
-    for (const u of unions) if (u.children.length) {
-      const m = Math.min(...u.children.map(c => gen.get(c))) - 1;
-      u.partners.forEach(p => { if (!parentUnion(db, p)) set(p, m); });
+      for (const c of u.children) if (gen.get(c) <= g) { gen.set(c, g + 1); changed = true; }
     }
   }
 
