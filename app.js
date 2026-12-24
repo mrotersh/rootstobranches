@@ -47,11 +47,6 @@ function face(p, cls = '') {
   if (p.photo) return `<img class="face ${cls}" ${style} src="${p.photo}" alt="">`;
   return `<svg class="face ${cls}" ${style} viewBox="0 0 120 120" aria-hidden="true"><use href="#av-${p.avatar}"/></svg>`;
 }
-const sprig = flip => `<svg class="sprig ${flip ? 'flip' : ''}" viewBox="0 0 60 130" aria-hidden="true"><path d="M48 128C10 96 6 50 40 6" fill="none" stroke="currentColor" stroke-width="2"/>` +
-  [[40, 110, -150], [32, 101, -20], [22, 84, -165], [19, 73, -30], [17, 56, 185], [19, 46, -45], [27, 29, 215], [33, 20, -65]]
-    .map(([x, y, a]) => `<path transform="translate(${x} ${y}) rotate(${a})" d="M0 0C5-8 16-8 21 0C16 8 5 8 0 0Z" fill="currentColor" opacity=".75"/>`).join('') +
-  '<circle cx="42" cy="6" r="5" style="fill:var(--accent)"/></svg>';
-
 let toastTimer;
 function toast(msg, action) {
   const t = $('#toast');
@@ -69,7 +64,7 @@ function render() {
   document.querySelectorAll('nav button').forEach(b => b.dataset.tab === tab ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current'));
   const main = $('main');
   if (tab === 'settings') main.innerHTML = settingsView();
-  else if (!count) main.innerHTML = `<div class="view"><div class="empty"><img class="tree-art" src="tree-art.webp" alt="" width="1080" height="1066"><h2>Start your tree</h2><p>Add yourself first, then your parents, partner and children.</p>
+  else if (!count) main.innerHTML = `<div class="view"><div class="empty"><picture><source srcset="tree-art-night.webp" media="(prefers-color-scheme: dark)"><img class="tree-art" src="tree-art.webp" alt="" width="1080" height="1066"></picture><h2>Start your tree</h2><p>Add yourself first, then your parents, partner and children.</p>
     <div class="stack"><button class="btn primary" data-act="first">Add yourself</button><button class="btn" data-act="sample">Try a made-up family</button></div></div></div>`;
   else if (tab === 'people') { main.innerHTML = peopleView(); }
   else {
@@ -141,13 +136,20 @@ function drawTree() {
     for (const id of u.children) {
       const k = places.get(id), x = k.x + NODE_W / 2, dy = k.y - ky;
       lines += `<path class="ln" style="stroke:${c}" d="M${kx} ${ky}C${kx} ${ky + dy * .7} ${x} ${ky + dy * .3} ${x} ${k.y}"/>`;
+      for (const [s, side] of [[.34, 1], [.68, -1]]) {
+        const r = 1 - s, at = (a, b, c2, d) => r * r * r * a + 3 * r * r * s * b + 3 * r * s * s * c2 + s * s * s * d;
+        const slope = (a, b, c2, d) => r * r * (b - a) + 2 * r * s * (c2 - b) + s * s * (d - c2);
+        const Y = [ky, ky + dy * .7, ky + dy * .3, k.y], X = [kx, kx, x, x];
+        const turn = Math.atan2(slope(...Y), slope(...X)) * 180 / Math.PI + side * 48;
+        lines += `<path class="leaf" style="fill:${c}" transform="translate(${at(...X)} ${at(...Y)}) rotate(${turn})" d="M0 0C3-6 10-6 14 0C10 5 3 5 0 0Z"/>`;
+      }
     }
     if (u.folded) {
       knots += `<g class="pill" data-knot="${u.id}" role="button" tabindex="0" aria-label="Show ${u.folded} more relatives"><path class="ln" style="stroke:${c};stroke-dasharray:1 8" d="M${kx} ${ky}v30"/><rect x="${kx - 26}" y="${ky + 30}" width="52" height="28" rx="14" style="stroke:${c}"/><text x="${kx}" y="${ky + 49}">+${u.folded}</text></g>`;
     }
     if (ps.length === 2 || u.children.length || u.folded) {
       const act = u.children.length || u.folded ? `data-knot="${u.id}" role="button" tabindex="0" aria-label="${u.folded ? 'Open' : 'Fold away'} this branch"` : '';
-      knots += `<g ${act}><circle cx="${kx}" cy="${ky}" r="18" fill="transparent"/><circle class="knot" style="stroke:${c}" cx="${kx}" cy="${ky}" r="8"/><circle style="fill:${c}" cx="${kx}" cy="${ky}" r="3"/></g>`;
+      knots += `<g ${act}><circle cx="${kx}" cy="${ky}" r="18" fill="transparent"/><circle class="glow" style="fill:${c}" cx="${kx}" cy="${ky}" r="15"/><circle class="knot" style="stroke:${c}" cx="${kx}" cy="${ky}" r="8"/><circle style="fill:${c}" cx="${kx}" cy="${ky}" r="3"/></g>`;
     }
   }
   let nodes = '';
@@ -261,7 +263,7 @@ function openProfile(id) {
     ...parentsOf(db, id).map(x => [x, 'Parent']), ...partnersOf(db, id).map(x => [x, 'Partner']),
     ...siblingsOf(db, id).map(x => [x, 'Sibling']), ...childrenOf(db, id).map(x => [x, 'Child'])];
   const row = (label, value, href) => value ? `<div class="row"><span>${label}</span><span>${href ? `<a href="${esc(href)}">${esc(value)}</a>` : esc(value)}</span></div>` : '';
-  sheet(`<div class="hero" style="--hero:${u ? `var(--t${u.color})` : 'var(--surface-300)'}">${sprig()}${face(p, 'big')}${sprig(true)}</div>
+  sheet(`<div class="hero" style="--hero:${u ? `var(--t${u.color})` : 'var(--surface-300)'}">${face(p, 'big')}</div>
     <div class="names"><h2>${esc(fullName(p))}</h2>${p.bornAs ? `<em>born ${esc(p.bornAs)}</em>` : ''}<div class="muted">${esc(years(p))}</div>${rel ? `<span class="chip">${esc(rel)}</span>` : ''}</div>
     ${p.story ? `<h3>Story</h3><p class="story">${esc(p.story)}</p>` : ''}
     <div class="rows">${row('Born', p.birth)}${row('Died', p.death)}${row('Lives in', p.livesIn)}${row('Phone', p.phone, p.phone && 'tel:' + p.phone.replace(/[^\d+]/g, ''))}${row('Email', p.email, p.email && 'mailto:' + encodeURIComponent(p.email).replace('%40', '@'))}${row('Source', p.source)}</div>
