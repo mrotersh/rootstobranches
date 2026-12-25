@@ -9,6 +9,7 @@ const AVATAR_NAMES = { rosa: 'Grandmother with a white bun', grace: 'Grandmother
 const newPerson = () => ({ id: uid('p'), given: '', family: '', bornAs: '', birth: '', death: '', passed: false, bornIn: '', diedIn: '', livesIn: '', phone: '', email: '', story: '', source: '', photo: '', avatar: 'placeholder' });
 
 let branch = null; // whose side of the family the tree is showing; null means everyone
+const UPDATED = (document.querySelector('meta[name=updated]') || {}).content || '';
 let db = blank(), tab = 'home', view = null, undo = null, search = '', groupBy = '';
 const collapsed = new Set();
 let mine = null; // holds the real tree while the demo is showing
@@ -27,6 +28,7 @@ const run = (mode, fn) => new Promise((res, rej) => {
   t.onerror = t.onabort = () => rej(t.error);
 });
 async function save() {
+  mergeCouples(db);
   if (mine) return;
   try { await run('readwrite', s => s.put(db, 'tree')); }
   catch (e) { toast('That change could not be saved. Your phone may be out of space.'); }
@@ -76,7 +78,7 @@ function render() {
     <h2>${count ? 'Every branch has a story' : 'Start your tree'}</h2><p>${mine ? 'Explore a made-up family.' : count ? 'Wander through yours.' : 'Add yourself first, then your family.'}</p>
     <div class="stack">${count
       ? `<button class="btn primary" data-tab="tree">Open the family tree</button>${mine ? '<button class="btn" data-act="leavedemo">Leave the demo</button>' : '<button class="btn" data-tab="people">Find a relative</button>'}`
-      : '<button class="btn primary" data-act="first">Build your tree</button><button class="btn" data-act="sample">Demo family tree</button>'}</div></div></div>`;
+      : '<button class="btn primary" data-act="first">Build your tree</button><button class="btn" data-act="sample">Demo family tree</button>'}</div><p class="muted updated">Last updated ${esc(UPDATED)}</p></div></div>`;
   else if (tab === 'people') { main.innerHTML = peopleView(); }
   else {
     main.innerHTML = `<div class="view tree"><svg id="canvas" role="group" aria-label="Family tree. The People tab lists everyone."><g id="world"></g></svg>
@@ -96,12 +98,14 @@ function peopleView() {
     <div class="pair">${GROUPS.map(([k, label]) => `<button class="btn ${groupBy === k ? 'primary' : ''}" data-act="group" data-id="${k}" aria-pressed="${groupBy === k}">${label}</button>`).join('')}</div>
     <ul class="list" id="results">${results()}</ul></div></div>`;
 }
-/* so that "sao paulo" also finds "São Paulo" */
-const plain = s => s.normalize('NFD').replace(/\p{Diacritic}/gu, '').toLowerCase().trim();
+/* the year that goes with each place, and the place with its name at that time */
+const WHEN = { bornIn: 'birth', diedIn: 'death' };
+const spoken = (place, date) => { const then = placeThen(place, yearOf(date)); return then && then.text !== place ? `${place} (then: ${then.text})` : place; };
+const allNames = p => ['bornIn', 'diedIn'].flatMap(k => [p[k], (placeThen(p[k], yearOf(p[WHEN[k]])) || {}).text || '', placeNow(p[k])]);
 function results() {
   const q = plain(search);
   const hit = text => !!q && plain(text).includes(q);
-  let list = Object.values(db.people).filter(p => plain([fullName(p), p.bornAs, p.livesIn, p.bornIn, p.diedIn].join(' | ')).includes(q));
+  let list = Object.values(db.people).filter(p => plain([fullName(p), p.bornAs, p.livesIn, p.birth, p.death, ...allNames(p)].join(' | ')).includes(q));
   // the "Died in" list is only for people who have passed away
   if (groupBy === 'diedIn') list = list.filter(p => p.passed || p.death || p.diedIn);
   const key = p => groupBy ? plain(p[groupBy]) || '\uffff' : '';
@@ -111,11 +115,13 @@ function results() {
     let head = '';
     if (groupBy && key(p) !== last) { last = key(p); head = `<li><h3>${esc(p[groupBy] || 'Not added yet')}</h3></li>`; }
     // say which city matched, so it is clear why they are listed
-    const why = GROUPS.filter(([k]) => k && hit(p[k])).map(([k, label]) => `<span class="muted">${esc(label + ' ' + p[k])}</span>`).join('');
+    const shown = k => WHEN[k] ? spoken(p[k], p[WHEN[k]]) : p[k];
+    const why = [...GROUPS.slice(1), ['birth', 'Born'], ['death', 'Died']].filter(([k]) => p[k] && (WHEN[k] || k === 'livesIn' || /[^\d\s]/.test(p[k])) && hit(shown(k) + ' | ' + (WHEN[k] ? placeNow(p[k]) : ''))).map(([k, label]) => `<span class="muted">${esc(label + ' ' + shown(k))}</span>`).join('');
     return head + `<li><button class="person" data-act="open" data-id="${p.id}">${face(p)}<span><b>${esc(fullName(p))}</b><span class="muted">${esc([years(p), relationLabel(db, db.me, p.id)].filter(Boolean).join(' · '))}</span>${why}</span></button></li>`;
   }).join('') || '<li class="muted">No one matches that.</li>';
 }
 
+const versionCard = () => `<div class="card"><h3>App version</h3><p>Last updated ${esc(UPDATED)}</p><button class="btn block" data-act="checkupdate">Check for updates</button></div>`;
 function settingsView() {
   const size = pref('textSize') || '100';
   const textSize = `<div><label for="textSize">Text size</label><select id="textSize">${['100', '115', '130'].map(s => `<option value="${s}" ${s === size ? 'selected' : ''}>${s}%</option>`).join('')}</select></div>`;
@@ -123,7 +129,7 @@ function settingsView() {
   const sideName = id => `${nameOf(id)}’s ${parentsOf(db, db.me).includes(id) ? 'side' : 'branch'}`;
   const printCard = !Object.keys(db.people).length ? '' : `<div class="card"><h3>Print your tree</h3><p class="muted">Makes a picture you can print or save to Photos.</p>
     <div class="stack"><button class="btn primary" data-act="print">Everyone</button>${sides.map(id => `<button class="btn" data-act="print" data-id="${id}">${esc(sideName(id))}</button>`).join('')}</div></div>`;
-  if (mine) return `<div class="view">${printCard}<div class="card"><h3>You are in the demo</h3><p>Nothing here is saved. Your own tree is untouched.</p><button class="btn primary block" data-act="leavedemo">Leave the demo</button></div><div class="card">${textSize}</div></div>`;
+  if (mine) return `<div class="view">${printCard}<div class="card"><h3>You are in the demo</h3><p>Nothing here is saved. Your own tree is untouched.</p><button class="btn primary block" data-act="leavedemo">Leave the demo</button></div><div class="card">${textSize}</div>${versionCard()}</div>`;
   const last = pref('lastBackup');
   return `<div class="view">${printCard}
     <div class="card"><h3>Back up</h3><p class="muted">${last ? 'Last backup made ' + esc(last) + '.' : 'No backup yet.'} A backup is the only other copy of your tree.</p>
@@ -138,6 +144,7 @@ function settingsView() {
       <button class="btn danger" data-act="erase">Erase everything</button></div></div>
     <div class="card"><h3>Demo</h3><p class="muted">Look around a made-up family. Your own tree is not changed.</p><button class="btn block" data-act="sample">Demo family tree</button></div>
     <div class="card"><h3>Privacy</h3><p>Your family’s details are stored on this phone. The app has no accounts, ads or tracking, and sends nothing anywhere.</p></div>
+    ${versionCard()}
   </div>`;
 }
 
@@ -446,12 +453,58 @@ function openProfile(id) {
   sheet(`<div class="hero" style="--hero:${u ? `var(--t${u.color})` : 'var(--surface-300)'}">${face(p, 'big')}</div>
     <div class="names"><h2>${esc(fullName(p))}</h2>${p.bornAs ? `<em>née ${esc(p.bornAs)}</em>` : ''}<div class="muted">${esc(years(p))}</div>${rel ? `<span class="chip">${esc(rel)}</span>` : ''}</div>
     ${p.story ? `<h3>Story</h3><p class="story">${esc(p.story)}</p>` : ''}
-    <div class="rows">${row('Born', p.birth)}${row('Born in', p.bornIn)}${row('Died', p.death)}${row('Died in', p.diedIn)}${row('Lives in', p.livesIn)}${row('Phone', p.phone, p.phone && 'tel:' + p.phone.replace(/[^\d+]/g, ''))}${row('Email', p.email, p.email && 'mailto:' + encodeURIComponent(p.email).replace('%40', '@'))}${row('Source', p.source)}</div>
+    <div class="rows">${row('Born', p.birth)}${row('Born in', spoken(p.bornIn, p.birth))}${row('Died', p.death)}${row('Died in', spoken(p.diedIn, p.death))}${row('Lives in', p.livesIn)}${row('Phone', p.phone, p.phone && 'tel:' + p.phone.replace(/[^\d+]/g, ''))}${row('Email', p.email, p.email && 'mailto:' + encodeURIComponent(p.email).replace('%40', '@'))}${row('Source', p.source)}</div>
     ${kin.length ? `<h3>Family</h3><div class="kin">${kin.map(([x, label]) => `<button data-act="open" data-id="${x}">${face(db.people[x])}<b>${esc(db.people[x].given || db.people[x].family)}</b><br>${label}</button>`).join('')}</div>` : ''}
-    <div class="stack">${linksOf(id).length ? `<button class="btn" data-act="links" data-id="${id}">Change or remove links</button>` : ''}<div class="pair"><button class="btn primary" data-act="relative" data-id="${id}">Add a relative</button><button class="btn" data-act="edit" data-id="${id}">Edit</button></div>
+    <div class="stack">${Object.keys(db.people).length > 1 ? `<button class="btn" data-act="links" data-id="${id}">Change or remove links</button>` : ''}<div class="pair"><button class="btn primary" data-act="relative" data-id="${id}">Add a relative</button><button class="btn" data-act="edit" data-id="${id}">Edit</button></div>
     <button class="btn" data-act="branch" data-id="${id}">Show only their branch</button>
     ${db.me !== id ? `<button class="btn" data-act="thisisme" data-id="${id}">This is me</button>` : ''}
     <p class="muted" style="text-align:center">Saved only on this phone.</p></div>`, fullName(p));
+}
+
+/* ---------- questions after linking ---------- */
+function question(title, note, choices) {
+  sheet(`<div class="stack"><h2>${esc(title)}</h2>${note ? `<p class="muted">${esc(note)}</p>` : ''}${choices.map((c, i) => `<button class="btn" id="choice${i}">${esc(c[0])}</button>`).join('')}</div>`, title);
+  choices.forEach((c, i) => { $('#choice' + i).onclick = async () => { closeSheet(); if (c[1]) { c[1](); view = null; await save(); render(); } if (c[2]) c[2](); }; });
+}
+/* A new partner: are they also the parent of children already there? */
+function askShared(parent, partner, next) {
+  const solo = db.unions.find(u => u.partners.length === 1 && u.partners[0] === parent && u.children.length);
+  if (!solo) return next ? next() : false;
+  const kids = solo.children.slice();
+  question(`Is ${nameOf(partner)} also a parent of ${andList(kids)}?`, 'This keeps brothers and sisters together.', [
+    [kids.length > 1 ? 'Yes, of all of them' : 'Yes', () => kids.forEach(k => setParents(db, k, [parent, partner])), next],
+    ['No', null, next]]);
+  return true;
+}
+/* A first parent: is their partner the other one? */
+function askSecond(child) {
+  const u = parentUnion(db, child);
+  if (!u || u.partners.length !== 1) return false;
+  const first = u.partners[0], others = partnersOf(db, first).filter(q => q !== child && !wouldLoop(db, q, child));
+  if (!others.length) return false;
+  question(`Who is ${nameOf(child)}’s other parent?`, '', [...others.map(q => [nameOf(q), () => setParents(db, child, [first, q])]), ['Someone else, or not sure', null]]);
+  return true;
+}
+function followUp(kind, id, other) {
+  if (kind === 'partner') return askShared(id, other, () => askShared(other, id));
+  return kind === 'parent' ? askSecond(id) : false;
+}
+
+/* ---------- choosing parents outright ---------- */
+function openParents(id) {
+  const now = parentsOf(db, id);
+  const choices = Object.keys(db.people).filter(x => x !== id && !wouldLoop(db, x, id)).sort((a, b) => fullName(db.people[a]).localeCompare(fullName(db.people[b])));
+  const select = (n, label) => `<div><label for="parent${n}">${label}</label><select id="parent${n}"><option value="">Not in the tree</option>${choices.map(x => `<option value="${x}" ${now[n] === x ? 'selected' : ''}>${esc(fullName(db.people[x]))}</option>`).join('')}</select></div>`;
+  sheet(`<div class="stack"><h2>${esc(nameOf(id))}’s parents</h2><p class="muted">People with the same two parents show as brothers and sisters.</p>
+    ${select(0, 'First parent')}${select(1, 'Second parent')}<button class="btn primary" id="saveParents">Save parents</button></div>`, 'Choose parents');
+  $('#saveParents').onclick = async () => {
+    const picked = [...new Set([$('#parent0').value, $('#parent1').value].filter(Boolean))];
+    const before = JSON.stringify(db), had = mixedUp(db).length;
+    setParents(db, id, picked);
+    closeSheet();
+    if (mixedUp(db).length > had) { db = JSON.parse(before); render(); return toast('Not changed: those people are already related in a way that rules this out.'); }
+    undo = before; view = null; await save(); render(); toast('Parents saved.', 'undo');
+  };
 }
 
 /* ---------- links between people ---------- */
@@ -469,7 +522,7 @@ function openCheck() {
     ${mixedUp(db).map(m => `<p><b>${esc(nameOf(m.a))} and ${esc(nameOf(m.b))}</b>: ${said[m.why]}</p><button class="btn" data-act="links" data-id="${m.a}">Fix ${esc(nameOf(m.a))}’s links</button>`).join('')}</div>`, 'Check links');
 }
 function openLinks(id) {
-  sheet(`<div class="stack"><h2>${esc(nameOf(id))}’s links</h2><p class="muted">Removing a link keeps both people in your tree.</p>
+  sheet(`<div class="stack"><h2>${esc(nameOf(id))}’s links</h2><p class="muted">Removing a link keeps both people in your tree.</p><button class="btn primary" data-act="parents" data-id="${id}">Choose ${esc(nameOf(id))}’s parents</button>
     ${linksOf(id).map(([x, role]) => {
       const partner = role === 'Partner' || role === 'Separated';
       return `<div class="linkrow">${face(db.people[x])}<div><b>${esc(fullName(db.people[x]))}</b><br><span class="muted">${role}</span></div>
@@ -518,9 +571,9 @@ function openForm(person, link) {
     <details><summary class="btn block">Or pick a drawing</summary><div class="avatars">${AVATARS.map(a => `<button type="button" data-act="avatar" data-id="${a}" aria-label="${AVATAR_NAMES[a]}" aria-pressed="${a === person.avatar}">${a === 'placeholder' ? '<span class="none">No drawing</span>' : `<svg viewBox="0 0 120 120"><use href="#av-${a}"/></svg>`}</button>`).join('')}</div></details>
     ${field('given', 'First name')}${field('family', 'Last name')}${field('bornAs', 'Maiden name (or name at birth)')}
     ${field('birth', 'Born', 'text', 'placeholder="1946 or 12 May 1946"')}
-    ${field('bornIn', 'Born in', 'text', 'placeholder="Town or city"')}
+    ${field('bornIn', 'City born', 'text', 'placeholder="City, country"')}<div class="then" id="then-bornIn"></div>
     <label class="check"><input type="checkbox" id="f-passed" ${person.passed || person.death || person.diedIn ? 'checked' : ''}> Has passed away</label>
-    ${field('death', 'Died')}${field('diedIn', 'Died in', 'text', 'placeholder="Town or city"')}${field('livesIn', 'Lives in', 'text', 'placeholder="Town or city"')}${field('phone', 'Phone', 'tel')}${field('email', 'Email', 'email', 'autocapitalize="off"')}
+    ${field('death', 'Died')}${field('diedIn', 'City died', 'text', 'placeholder="City, country"')}<div class="then" id="then-diedIn"></div>${field('livesIn', 'Lives in', 'text', 'placeholder="Town or city"')}${field('phone', 'Phone', 'tel')}${field('email', 'Email', 'email', 'autocapitalize="off"')}
     <div><label for="f-story">Story and notes</label><textarea id="f-story" data-f="story" maxlength="${FIELDS.story}">${esc(person.story)}</textarea></div>
     ${field('source', 'How do you know this?', 'text', 'placeholder="Told by Grandma, birth certificate"')}
     ${isNew ? '' : `<div class="far"><button class="btn danger block" type="button" data-act="delete" data-id="${person.id}">Delete this person</button></div>`}</form>`, isNew ? 'Add a person' : 'Edit person');
@@ -530,6 +583,15 @@ function openForm(person, link) {
   head.querySelector('.close').textContent = 'Cancel';
   head.insertAdjacentHTML('beforeend', '<button class="btn primary" type="submit" form="form">Save</button>');
   $('#form').onsubmit = e => { e.preventDefault(); submitForm(); };
+  Object.keys(WHEN).forEach(showThen);
+}
+
+/* under a city box: what the place was called in that year, with a button to use it */
+function showThen(k) {
+  const box = $('#then-' + k), year = yearOf($('#f-' + WHEN[k]).value), typed = $('#f-' + k).value.trim();
+  const then = placeThen(typed, year);
+  box.innerHTML = !then ? '' : then.text === typed.split(',').map(x => x.trim()).filter(Boolean).join(', ') ? `<p class="muted">${esc(then.note)}</p>`
+    : `<p class="muted">In ${year} this was “${esc(then.text)}”. ${esc(then.note)}</p><button type="button" class="btn" data-act="usethen" data-id="${k}" data-name="${esc(then.text)}">Use that name</button>`;
 }
 
 async function submitForm() {
@@ -546,6 +608,7 @@ async function submitForm() {
   await save();
   render();
   if (!isNew) openProfile(p.id);
+  else if (link && link.after) link.after(p.id);
 }
 
 /* ---------- one side of the family at a time ---------- */
@@ -590,10 +653,8 @@ function canLink(kind, id, other) {
 
 function openKind(kind, id) {
   const others = Object.values(db.people).filter(p => canLink(kind, id, p.id)).sort((a, b) => fullName(a).localeCompare(fullName(b)));
-  const solo = unionsOf(db, id).find(u => u.partners.length === 1 && u.children.length);
   const mine = unionsOf(db, id);
   let extra = '';
-  if (kind === 'partner' && solo) extra = `<label class="check"><input type="checkbox" id="alsoParent"> Also a parent of ${esc(solo.children.map(nameOf).join(', '))}</label>`;
   if (kind === 'child' && mine.some(u => u.partners.length === 2)) extra = `<div><label for="which">The other parent</label><select id="which">${mine.filter(u => u.partners.length === 2).map(u => `<option value="${u.id}">${esc(nameOf(u.partners.find(x => x !== id)))}</option>`).join('')}<option value="">Not in the tree</option></select></div>`;
   // blended families: ask who the new person is connected through
   if (kind === 'parentpartner') extra = `<div><label for="via">Partner of</label><select id="via">${parentsOf(db, id).map(x => `<option value="${x}">${esc(nameOf(x))}</option>`).join('')}</select></div>`;
@@ -614,7 +675,6 @@ function openKind(kind, id) {
 const WORDS = { parent: 'Parent', partner: 'Partner', child: 'Child', sibling: 'Brother or sister', parentpartner: 'Parent’s partner' };
 function linker(kind, id) {
   const via = $('#via') && $('#via').value;
-  const also = $('#alsoParent') && $('#alsoParent').checked;
   const which = $('#which') ? $('#which').value : null;
   return other => {
     const u = parentUnion(db, id);
@@ -623,11 +683,15 @@ function linker(kind, id) {
       // that person's children from elsewhere get their own family
       (unionsOf(db, via).find(x => x.partners.length === 1 && x !== u) || addUnion([via])).children.push(other);
     }
-    else if (kind === 'parent') { u ? u.partners.push(other) : addUnion([other], [id]); }
+    else if (kind === 'parent') {
+      // join the children that parent already has, so they show as brothers and sisters
+      const solo = unionsOf(db, other).find(x => x.partners.length === 1);
+      if (u) u.partners.push(other); else if (solo) solo.children.push(id); else addUnion([other], [id]);
+    }
     else if (kind === 'sibling') u.children.push(other);
     else if (kind === 'partner') {
       const solo = unionsOf(db, id).find(x => x.partners.length === 1);
-      if (solo && (also || !solo.children.length)) solo.partners.push(other); else addUnion([id, other]);
+      if (solo && !solo.children.length) solo.partners.push(other); else addUnion([id, other]);
     } else {
       let target = which ? db.unions.find(x => x.id === which) : null;
       if (!target && which !== '') target = unionsOf(db, id)[0];
@@ -768,6 +832,7 @@ const actions = {
   sharepicture: () => shareFile(picture),
   close: closeSheet,
   links: el => openLinks(el.dataset.id),
+  parents: el => openParents(el.dataset.id),
   checklinks: openCheck,
   unlink: el => unlink(el.dataset.id, el.dataset.other, el.dataset.role),
   past: async el => {
@@ -787,7 +852,7 @@ const actions = {
     const full = !$('#via') || $('#via').value === 'same';
     const apply = linker(kind, id), p = newPerson();
     if (kind === 'child' || (kind === 'sibling' && full)) p.family = db.people[id].family;
-    openForm(p, { apply, label: `${WORDS[kind]} of ${fullName(db.people[id])}` });
+    openForm(p, { apply, after: other => followUp(kind, id, other), label: `${WORDS[kind]} of ${fullName(db.people[id])}` });
   },
   oldlink: async el => {
     const other = $('#existing').value;
@@ -799,7 +864,8 @@ const actions = {
       return toast('Not connected: those two are already related in a way that rules this out.');
     }
     showIfHidden(other);
-    closeSheet(); view = null; collapsed.clear(); await save(); render(); toast('Connected.');
+    closeSheet(); view = null; collapsed.clear(); await save(); render();
+    if (!followUp(el.dataset.kind, el.dataset.id, other)) toast('Connected.');
   },
   thisisme: async el => { db.me = el.dataset.id; await save(); render(); openProfile(el.dataset.id); },
   delete: el => ask('Delete this person?', `${fullName(db.people[el.dataset.id])} and their connections will be removed. Relatives linked only through them may become separate.`, 'Delete', () => removePerson(el.dataset.id)),
@@ -812,6 +878,15 @@ const actions = {
   nophoto: () => { editing.p.photo = ''; $('#preview').innerHTML = face(editing.p, 'big'); },
   fit, findme: () => centreOn(db.me),
   group: el => { groupBy = el.dataset.id; render(); },
+  usethen: el => { $('#f-' + el.dataset.id).value = el.dataset.name; showThen(el.dataset.id); },
+  reload: () => location.reload(),
+  checkupdate: async () => {
+    try {
+      const reg = await navigator.serviceWorker.getRegistration();
+      await reg.update();
+      toast(reg.installing || reg.waiting ? 'Downloading the new version…' : 'You have the newest version.');
+    } catch (e) { toast('Connect to the internet to check.'); }
+  },
   backup: () => prepareBackup().catch(() => toast('The backup could not be made.')),
   share: shareBackup,
   erase: () => ask('Erase everything?', 'Every person and photo will be removed from this phone. Only a backup file can bring them back.', 'Erase everything', async () => {
@@ -830,6 +905,7 @@ document.addEventListener('click', e => {
 });
 document.addEventListener('input', e => {
   if (e.target.id === 'search') { search = e.target.value; $('#results').innerHTML = results(); }
+  for (const [k, date] of Object.entries(WHEN)) if (e.target.id === 'f-' + k || e.target.id === 'f-' + date) showThen(k);
 });
 document.addEventListener('change', async e => {
   const el = e.target;
@@ -850,6 +926,8 @@ window.addEventListener('resize', () => { if (tab === 'tree' && !editing) fit();
     idb = await openStore();
     const stored = await run('readonly', s => s.get('tree'));
     if (stored) db = stored;
+    fillBlanks(db);
+    mergeCouples(db);
   } catch (e) {
     $('main').innerHTML = '<div class="view"><div class="empty"><h2>Storage is not available</h2><p>Open this outside Private Browsing, then try again.</p></div></div>';
     return;
@@ -857,5 +935,13 @@ window.addEventListener('resize', () => { if (tab === 'tree' && !editing) fit();
   if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
   if (document.fonts) await document.fonts.ready;
   render();
-  if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+  if ('serviceWorker' in navigator) {
+    const had = !!navigator.serviceWorker.controller;
+    navigator.serviceWorker.addEventListener('controllerchange', () => { if (had) $('#newversion').hidden = false; });
+    navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(reg => {
+      // the app often wakes from the background without restarting, so look again each time
+      document.addEventListener('visibilitychange', () => { if (!document.hidden) reg.update().catch(() => {}); });
+      return reg.update();
+    }).catch(() => {});
+  }
 })();
