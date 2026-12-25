@@ -6,10 +6,10 @@ const blank = () => ({ people: {}, unions: [], me: null, title: 'My family' });
 const AVATAR_NAMES = { rosa: 'Grandmother with a white bun', grace: 'Grandmother with grey curls', henrik: 'Grandfather with a white beard', samuel: 'Grandfather with a moustache',
   marisol: 'Woman with long brown hair', folake: 'Woman with black wavy hair', anders: 'Man with curly hair and a beard', tunde: 'Man with glasses',
   ines: 'Girl with red braids', jon: 'Boy with blond hair', ife: 'Baby with a hair bow', kai: 'Baby with dark hair', placeholder: 'No drawing' };
-const newPerson = () => ({ id: uid('p'), given: '', family: '', bornAs: '', birth: '', death: '', passed: false, livesIn: '', phone: '', email: '', story: '', source: '', photo: '', avatar: 'placeholder' });
+const newPerson = () => ({ id: uid('p'), given: '', family: '', bornAs: '', birth: '', death: '', passed: false, bornIn: '', diedIn: '', livesIn: '', phone: '', email: '', story: '', source: '', photo: '', avatar: 'placeholder' });
 
 let branch = null; // whose side of the family the tree is showing; null means everyone
-let db = blank(), tab = 'home', view = null, undo = null, search = '', byPlace = false;
+let db = blank(), tab = 'home', view = null, undo = null, search = '', groupBy = '';
 const collapsed = new Set();
 let mine = null; // holds the real tree while the demo is showing
 
@@ -81,6 +81,7 @@ function render() {
   else {
     main.innerHTML = `<div class="view tree"><svg id="canvas" role="group" aria-label="Family tree. The People tab lists everyone."><g id="world"></g></svg>
       ${branch && db.people[branch] ? `<div class="branchbar"><span>${esc(branchName())}</span><button class="leave" data-act="everyone">Show everyone</button></div>` : ''}
+      ${mixedUp(db).length ? `<div class="checkbar ${branch ? 'low' : ''}"><button class="btn" data-act="checklinks">Some links look mixed up. Check them</button></div>` : ''}
       <div class="tools"><button class="btn" data-act="branches">Branches</button><button class="btn" data-act="fit">Fit</button>${db.people[db.me] ? '<button class="btn" data-act="findme">Find me</button>' : ''}</div></div>`;
     drawTree();
     if (!view) fit(); else applyView();
@@ -88,21 +89,30 @@ function render() {
   }
 }
 
+const GROUPS = [['', 'By name'], ['livesIn', 'Lives in'], ['bornIn', 'Born in'], ['diedIn', 'Died in']];
 function peopleView() {
   return `<div class="view"><div class="stack">
-    <input type="search" id="search" placeholder="Search names or towns" value="${esc(search)}" aria-label="Search names or towns">
-    <div class="pair"><button class="btn ${byPlace ? '' : 'primary'}" data-act="byname">By name</button><button class="btn ${byPlace ? 'primary' : ''}" data-act="byplace">By where they live</button></div>
+    <input type="search" id="search" placeholder="Search names or cities" value="${esc(search)}" aria-label="Search names or cities">
+    <div class="pair">${GROUPS.map(([k, label]) => `<button class="btn ${groupBy === k ? 'primary' : ''}" data-act="group" data-id="${k}" aria-pressed="${groupBy === k}">${label}</button>`).join('')}</div>
     <ul class="list" id="results">${results()}</ul></div></div>`;
 }
+/* so that "sao paulo" also finds "São Paulo" */
+const plain = s => s.normalize('NFD').replace(/\p{Diacritic}/gu, '').toLowerCase().trim();
 function results() {
-  const q = search.trim().toLowerCase();
-  let list = Object.values(db.people).filter(p => (fullName(p) + ' ' + p.bornAs + ' ' + p.livesIn).toLowerCase().includes(q));
-  list.sort((a, b) => (byPlace ? (a.livesIn || '~').localeCompare(b.livesIn || '~') : 0) || fullName(a).localeCompare(fullName(b)));
-  let place = null;
+  const q = plain(search);
+  const hit = text => !!q && plain(text).includes(q);
+  let list = Object.values(db.people).filter(p => plain([fullName(p), p.bornAs, p.livesIn, p.bornIn, p.diedIn].join(' | ')).includes(q));
+  // the "Died in" list is only for people who have passed away
+  if (groupBy === 'diedIn') list = list.filter(p => p.passed || p.death || p.diedIn);
+  const key = p => groupBy ? plain(p[groupBy]) || '\uffff' : '';
+  list.sort((a, b) => key(a).localeCompare(key(b)) || fullName(a).localeCompare(fullName(b)));
+  let last = null;
   return list.map(p => {
     let head = '';
-    if (byPlace && p.livesIn !== place) { place = p.livesIn; head = `<li><h3>${esc(place || 'Not added yet')}</h3></li>`; }
-    return head + `<li><button class="person" data-act="open" data-id="${p.id}">${face(p)}<span><b>${esc(fullName(p))}</b><span class="muted">${esc([years(p), relationLabel(db, db.me, p.id)].filter(Boolean).join(' · '))}</span></span></button></li>`;
+    if (groupBy && key(p) !== last) { last = key(p); head = `<li><h3>${esc(p[groupBy] || 'Not added yet')}</h3></li>`; }
+    // say which city matched, so it is clear why they are listed
+    const why = GROUPS.filter(([k]) => k && hit(p[k])).map(([k, label]) => `<span class="muted">${esc(label + ' ' + p[k])}</span>`).join('');
+    return head + `<li><button class="person" data-act="open" data-id="${p.id}">${face(p)}<span><b>${esc(fullName(p))}</b><span class="muted">${esc([years(p), relationLabel(db, db.me, p.id)].filter(Boolean).join(' · '))}</span>${why}</span></button></li>`;
   }).join('') || '<li class="muted">No one matches that.</li>';
 }
 
@@ -164,6 +174,20 @@ function vine(c, pts, curl) {
   }
   return out;
 }
+/* A way down for a line that has to get past a row: the closest x that falls between or beside the cards. */
+function clearX(nodes, want, from, to) {
+  const crossed = nodes.filter(n => n.y < to && n.y + NODE_H > from);
+  const free = x => crossed.every(n => x <= n.x - 5 || x >= n.x + NODE_W + 5);
+  return [want, ...crossed.flatMap(n => [n.x - 6, n.x + NODE_W + 6])].filter(free).sort((a, b) => Math.abs(a - want) - Math.abs(b - want))[0];
+}
+/* straight runs with rounded corners */
+function bent(points) {
+  const pts = points.filter((p, i) => !i || p[0] !== points[i - 1][0] || p[1] !== points[i - 1][1]);
+  const near = (a, b) => { const d = Math.hypot(b[0] - a[0], b[1] - a[1]), k = Math.min(9, d / 2) / (d || 1); return [a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k]; };
+  let d = `M${pts[0]}`;
+  for (let i = 1; i < pts.length - 1; i++) d += `L${near(pts[i], pts[i - 1])}Q${pts[i]} ${near(pts[i], pts[i + 1])}`;
+  return d + `L${pts[pts.length - 1]}`;
+}
 function drawTree() {
   if (branch && !db.people[branch]) branch = null;
   const t = layoutTree(branch ? onlyPeople(db, branchOf(db, branch)) : db, collapsed);
@@ -173,22 +197,43 @@ function drawTree() {
   for (const u of t.unions.slice().sort((a, b) => b.past - a.past)) {
     const c = `var(--b${u.color})`;
     const ps = u.partners.map(id => places.get(id)).sort((a, b) => a.x - b.x);
-    const y = ps[0].y + NODE_H, row = ps[0].y;
+    const row = Math.max(...ps.map(p => p.y)), y = row + NODE_H, level = ps.every(p => p.y === row);
     const apart = ps.length === 2 && ps[1].x - ps[0].x > NODE_W + PAIR_GAP + 1;
     const n = (slot[row] = (slot[row] || 0) + (apart ? 1 : 0));
     const kx = ps.reduce((s, p) => s + p.x + NODE_W / 2, 0) / ps.length;
     // one parent with children from different families: hang each family's lantern a little lower
     const spot = row + ':' + Math.round(kx), below = u.children.length ? (hung[spot] = (hung[spot] || 0) + 1) - 1 : 0;
-    const ky = y + 26 + (apart ? 12 * ((n % 3) || 3) : 0) + 20 * below;
+    // always stay in the space above the next row
+    const ky = Math.min(y + ROW - NODE_H - 30, y + 26 + (apart ? 12 * ((n % 3) || 3) : 0) + 20 * below);
     if (ps.length === 2 || u.children.length || u.folded) {
       for (const p of ps) {
         const x = p.x + NODE_W / 2;
+        if (p.y < row) {
+          // a partner from a higher row goes round the cards in between
+          const top = p.y + NODE_H, gx = clearX(t.nodes, x, top + 14, ky);
+          lines += `<path class="ln ${u.past ? 'past' : ''}" style="stroke:${c}" d="${bent([[x, top], [x, top + 16], [gx, top + 16], [gx, ky], [kx, ky]])}"/>`;
+          continue;
+        }
         lines += u.past ? `<path class="ln past" style="stroke:${c}" d="M${x} ${y}C${x} ${ky} ${x} ${ky} ${kx} ${ky}"/>`
           : vine(c, [[x, y], [x, ky], [x, ky], [kx, ky]], 0);
       }
     }
+    if (u.past && ps.length === 2 && level) {
+      // separated: a line between their two cards
+      const count = p => t.unions.filter(o => o.partners.includes(p)).length;
+      const left = count(u.partners.find(id => places.get(id) === ps[0])) <= count(u.partners.find(id => places.get(id) === ps[1]));
+      const gx = !apart ? kx : left ? ps[0].x + NODE_W + PAIR_GAP / 2 : ps[1].x - PAIR_GAP / 2;
+      knots += `<path class="split" d="M${gx} ${row + 14}V${y + 6}"/>`;
+    }
     for (const id of u.children) {
       const k = places.get(id), x = k.x + NODE_W / 2, dy = k.y - ky;
+      if (dy <= 0) continue; // links that go in a circle: the "check links" note deals with these
+      if (dy > ROW) {
+        // a child more than one row down
+        const gx = clearX(t.nodes, x, ky + 14, k.y - 14);
+        lines += `<path class="ln" style="stroke:${c}" d="${bent([[kx, ky], [gx, ky], [gx, k.y - 24], [x, k.y - 24], [x, k.y]])}"/>`;
+        continue;
+      }
       lines += vine(c, [[kx, ky], [kx, ky + dy * .7], [x, ky + dy * .3], [x, k.y]], x < kx ? -1 : 1);
     }
     if (u.folded) {
@@ -309,7 +354,7 @@ const applyView = () => $('#world') && $('#world').setAttribute('transform', `tr
 function fit() {
   const el = $('#canvas');
   if (!el) return;
-  const top = branch ? 46 : 0, W = el.clientWidth, H = el.clientHeight - 60 - top;
+  const top = (branch ? 46 : 0) + ($('.checkbar') ? 52 : 0), W = el.clientWidth, H = el.clientHeight - 60 - top;
   const k = Math.max(.05, Math.min(1.1, (W - 24) / bounds.w, (H - 16) / bounds.h));
   view = { k, x: (W - bounds.w * k) / 2 - bounds.x * k, y: top + (H - bounds.h * k) / 2 - bounds.y * k };
   applyView();
@@ -393,15 +438,15 @@ function openProfile(id) {
   const u = parentUnion(db, id);
   const kin = [
     ...parentsOf(db, id).map(x => [x, 'Parent']),
-    ...stepParentsOf(db, id).map(x => [x, parentsOf(db, id).some(p => partnersOf(db, p).includes(x) && !pastPartners(db, p, x)) ? 'Parent’s partner' : 'Parent’s past partner']),
-    ...partnersOf(db, id).map(x => [x, pastPartners(db, id, x) ? 'Past partner' : 'Partner']),
+    ...stepParentsOf(db, id).map(x => [x, parentsOf(db, id).some(p => partnersOf(db, p).includes(x) && !pastPartners(db, p, x)) ? 'Parent’s partner' : 'Parent’s former partner']),
+    ...partnersOf(db, id).map(x => [x, pastPartners(db, id, x) ? 'Separated' : 'Partner']),
     ...[...siblingsOf(db, id), ...halfSiblingsOf(db, id)].map(x => [x, 'Sibling']), ...stepSiblingsOf(db, id).map(x => [x, 'Family']),
     ...childrenOf(db, id).map(x => [x, 'Child']), ...stepChildrenOf(db, id).map(x => [x, 'Partner’s child'])];
   const row = (label, value, href) => value ? `<div class="row"><span>${label}</span><span>${href ? `<a href="${esc(href)}">${esc(value)}</a>` : esc(value)}</span></div>` : '';
   sheet(`<div class="hero" style="--hero:${u ? `var(--t${u.color})` : 'var(--surface-300)'}">${face(p, 'big')}</div>
     <div class="names"><h2>${esc(fullName(p))}</h2>${p.bornAs ? `<em>née ${esc(p.bornAs)}</em>` : ''}<div class="muted">${esc(years(p))}</div>${rel ? `<span class="chip">${esc(rel)}</span>` : ''}</div>
     ${p.story ? `<h3>Story</h3><p class="story">${esc(p.story)}</p>` : ''}
-    <div class="rows">${row('Born', p.birth)}${row('Died', p.death)}${row('Lives in', p.livesIn)}${row('Phone', p.phone, p.phone && 'tel:' + p.phone.replace(/[^\d+]/g, ''))}${row('Email', p.email, p.email && 'mailto:' + encodeURIComponent(p.email).replace('%40', '@'))}${row('Source', p.source)}</div>
+    <div class="rows">${row('Born', p.birth)}${row('Born in', p.bornIn)}${row('Died', p.death)}${row('Died in', p.diedIn)}${row('Lives in', p.livesIn)}${row('Phone', p.phone, p.phone && 'tel:' + p.phone.replace(/[^\d+]/g, ''))}${row('Email', p.email, p.email && 'mailto:' + encodeURIComponent(p.email).replace('%40', '@'))}${row('Source', p.source)}</div>
     ${kin.length ? `<h3>Family</h3><div class="kin">${kin.map(([x, label]) => `<button data-act="open" data-id="${x}">${face(db.people[x])}<b>${esc(db.people[x].given || db.people[x].family)}</b><br>${label}</button>`).join('')}</div>` : ''}
     <div class="stack">${linksOf(id).length ? `<button class="btn" data-act="links" data-id="${id}">Change or remove links</button>` : ''}<div class="pair"><button class="btn primary" data-act="relative" data-id="${id}">Add a relative</button><button class="btn" data-act="edit" data-id="${id}">Edit</button></div>
     <button class="btn" data-act="branch" data-id="${id}">Show only their branch</button>
@@ -412,18 +457,23 @@ function openProfile(id) {
 /* ---------- links between people ---------- */
 const linksOf = id => [
   ...parentsOf(db, id).map(x => [x, 'Parent']),
-  ...partnersOf(db, id).map(x => [x, pastPartners(db, id, x) ? 'Past partner' : 'Partner']),
+  ...partnersOf(db, id).map(x => [x, pastPartners(db, id, x) ? 'Separated' : 'Partner']),
   ...[...siblingsOf(db, id), ...halfSiblingsOf(db, id)].map(x => [x, 'Sibling']),
   ...childrenOf(db, id).map(x => [x, 'Child'])];
 const unionOfPair = (a, b) => db.unions.find(u => u.partners.includes(a) && u.partners.includes(b));
 const andList = ids => ids.map(nameOf).join(', ').replace(/, ([^,]*)$/, ' and $1');
 
+function openCheck() {
+  const said = { loop: 'one is listed as the other’s parent or grandparent in a circle.', line: 'they are partners, and one is also the other’s parent or grandparent.', siblings: 'they are partners, and also brother and sister.' };
+  sheet(`<div class="stack"><h2>Check these links</h2><p class="muted">Open the person and remove the link that is wrong. Nobody gets deleted.</p>
+    ${mixedUp(db).map(m => `<p><b>${esc(nameOf(m.a))} and ${esc(nameOf(m.b))}</b>: ${said[m.why]}</p><button class="btn" data-act="links" data-id="${m.a}">Fix ${esc(nameOf(m.a))}’s links</button>`).join('')}</div>`, 'Check links');
+}
 function openLinks(id) {
   sheet(`<div class="stack"><h2>${esc(nameOf(id))}’s links</h2><p class="muted">Removing a link keeps both people in your tree.</p>
     ${linksOf(id).map(([x, role]) => {
-      const partner = role === 'Partner' || role === 'Past partner';
+      const partner = role === 'Partner' || role === 'Separated';
       return `<div class="linkrow">${face(db.people[x])}<div><b>${esc(fullName(db.people[x]))}</b><br><span class="muted">${role}</span></div>
-        <div class="linkacts">${partner ? `<button class="btn" data-act="past" data-id="${id}" data-other="${x}">${role === 'Partner' ? 'Mark as past' : 'Mark as current'}</button>` : ''}
+        <div class="linkacts">${partner ? `<button class="btn" data-act="past" data-id="${id}" data-other="${x}">${role === 'Partner' ? 'Mark as separated' : 'Mark as together'}</button>` : ''}
         <button class="btn" data-act="unlink" data-id="${id}" data-other="${x}" data-role="${partner ? 'partner' : role.toLowerCase()}" aria-label="Remove link to ${esc(fullName(db.people[x]))}">Remove</button></div></div>`;
     }).join('')}</div>`, 'Links');
 }
@@ -440,7 +490,7 @@ function unlink(id, other, role) {
     sheet(`<div class="stack"><h2>${esc(`Unlink ${a} and ${b}?`)}</h2>
       <p>They share ${esc(andList(u.children))}. Who should stay linked as the parent?</p>
       <button class="btn" id="keepA">${esc(a)}</button><button class="btn" id="keepB">${esc(b)}</button>
-      <p class="muted">Were they together once? Choose “Mark as past” instead, and both stay parents.</p>
+      <p class="muted">Were they together once? Choose “Mark as separated” instead, and both stay parents.</p>
       <button class="btn" data-act="close">Cancel</button></div>`, 'Unlink partners');
     $('#keepA').onclick = change(() => unlinkPartners(db, u.id, id));
     $('#keepB').onclick = change(() => unlinkPartners(db, u.id, other));
@@ -468,8 +518,9 @@ function openForm(person, link) {
     <details><summary class="btn block">Or pick a drawing</summary><div class="avatars">${AVATARS.map(a => `<button type="button" data-act="avatar" data-id="${a}" aria-label="${AVATAR_NAMES[a]}" aria-pressed="${a === person.avatar}">${a === 'placeholder' ? '<span class="none">No drawing</span>' : `<svg viewBox="0 0 120 120"><use href="#av-${a}"/></svg>`}</button>`).join('')}</div></details>
     ${field('given', 'First name')}${field('family', 'Last name')}${field('bornAs', 'Maiden name (or name at birth)')}
     ${field('birth', 'Born', 'text', 'placeholder="1946 or 12 May 1946"')}
-    <label class="check"><input type="checkbox" id="f-passed" ${person.passed || person.death ? 'checked' : ''}> Has passed away</label>
-    ${field('death', 'Died')}${field('livesIn', 'Lives in', 'text', 'placeholder="Town or city"')}${field('phone', 'Phone', 'tel')}${field('email', 'Email', 'email', 'autocapitalize="off"')}
+    ${field('bornIn', 'Born in', 'text', 'placeholder="Town or city"')}
+    <label class="check"><input type="checkbox" id="f-passed" ${person.passed || person.death || person.diedIn ? 'checked' : ''}> Has passed away</label>
+    ${field('death', 'Died')}${field('diedIn', 'Died in', 'text', 'placeholder="Town or city"')}${field('livesIn', 'Lives in', 'text', 'placeholder="Town or city"')}${field('phone', 'Phone', 'tel')}${field('email', 'Email', 'email', 'autocapitalize="off"')}
     <div><label for="f-story">Story and notes</label><textarea id="f-story" data-f="story" maxlength="${FIELDS.story}">${esc(person.story)}</textarea></div>
     ${field('source', 'How do you know this?', 'text', 'placeholder="Told by Grandma, birth certificate"')}
     ${isNew ? '' : `<div class="far"><button class="btn danger block" type="button" data-act="delete" data-id="${person.id}">Delete this person</button></div>`}</form>`, isNew ? 'Add a person' : 'Edit person');
@@ -484,7 +535,7 @@ function openForm(person, link) {
 async function submitForm() {
   const { p, link } = editing;
   document.querySelectorAll('[data-f]').forEach(el => { p[el.dataset.f] = el.value.trim(); });
-  p.passed = $('#f-passed').checked || !!p.death;
+  p.passed = $('#f-passed').checked || !!p.death || !!p.diedIn;
   if (!p.given && !p.family) { toast('Add a first or last name.'); $('#f-given').focus(); return; }
   const isNew = !db.people[p.id];
   db.people[p.id] = p;
@@ -527,6 +578,8 @@ function openRelative(id) {
 
 function canLink(kind, id, other) {
   if (id === other) return false;
+  // already directly related: a second kind of link would contradict the first
+  if ([...partnersOf(db, id), ...parentsOf(db, id), ...childrenOf(db, id), ...siblingsOf(db, id), ...halfSiblingsOf(db, id)].includes(other)) return false;
   const u = parentUnion(db, id);
   if (kind === 'parent') return !parentsOf(db, id).includes(other) && !wouldLoop(db, other, id);
   if (kind === 'partner') return !partnersOf(db, id).includes(other) && !ancestors(db, id).has(other) && !ancestors(db, other).has(id);
@@ -554,7 +607,7 @@ function openKind(kind, id) {
   const word = WORDS[kind].toLowerCase();
   sheet(`<div class="stack"><h2>Add a ${word}</h2>${extra}
     <button class="btn primary" data-act="newlink" data-id="${id}" data-kind="${kind}">Someone new</button>
-    ${others.length ? `<div><label for="existing">Or someone already in the tree</label><select id="existing">${others.map(p => `<option value="${p.id}">${esc(fullName(p))}</option>`).join('')}</select></div>
+    ${others.length ? `<div><label for="existing">Or someone already in the tree</label><select id="existing"><option value="">Choose a person…</option>${others.map(p => `<option value="${p.id}">${esc(fullName(p))}</option>`).join('')}</select></div>
     <button class="btn" data-act="oldlink" data-id="${id}" data-kind="${kind}">Connect them</button>` : ''}</div>`, 'Add a ' + word);
 }
 
@@ -685,8 +738,8 @@ function sample() {
   const d = blank();
   d.title = 'Sample family';
   const add = (id, given, family, birth, avatar, more) => { d.people[id] = Object.assign(newPerson(), { id, given, family, birth, avatar }, more); };
-  add('prosa', 'Rosa', 'Moreno', '1946', 'rosa', { bornAs: 'Castillo', livesIn: 'Tucson, Arizona', phone: '(520) 555-0142', story: 'Ran a bakery for 22 years.', source: 'Told by Ana' });
-  add('pluis', 'Luis', 'Moreno', '1944', 'henrik', { death: '2021', passed: true });
+  add('prosa', 'Rosa', 'Moreno', '1946', 'rosa', { bornAs: 'Castillo', bornIn: 'Hermosillo, Mexico', livesIn: 'Tucson, Arizona', phone: '(520) 555-0142', story: 'Ran a bakery for 22 years.', source: 'Told by Ana' });
+  add('pluis', 'Luis', 'Moreno', '1944', 'henrik', { death: '2021', passed: true, bornIn: 'Nogales, Arizona', diedIn: 'Tucson, Arizona' });
   add('pjune', 'June', 'Park', '1945', 'grace'); add('pken', 'Ken', 'Park', '1942', 'samuel');
   add('plia', 'Lia', 'Moreno', '1974', 'folake'); add('pteo', 'Teo', 'Moreno', '1973', 'anders');
   add('pana', 'Ana', 'Park', '1970', 'marisol', { bornAs: 'Moreno' }); add('pben', 'Ben', 'Park', '1969', 'tunde'); add('pmei', 'Mei', 'Park', '1976', 'marisol');
@@ -715,6 +768,7 @@ const actions = {
   sharepicture: () => shareFile(picture),
   close: closeSheet,
   links: el => openLinks(el.dataset.id),
+  checklinks: openCheck,
   unlink: el => unlink(el.dataset.id, el.dataset.other, el.dataset.role),
   past: async el => {
     const u = unionOfPair(el.dataset.id, el.dataset.other);
@@ -737,7 +791,13 @@ const actions = {
   },
   oldlink: async el => {
     const other = $('#existing').value;
+    if (!other) return toast('Choose who to connect first.');
+    const before = JSON.stringify(db), had = mixedUp(db).length;
     linker(el.dataset.kind, el.dataset.id)(other);
+    if (mixedUp(db).length > had) {
+      db = JSON.parse(before); closeSheet(); render();
+      return toast('Not connected: those two are already related in a way that rules this out.');
+    }
     showIfHidden(other);
     closeSheet(); view = null; collapsed.clear(); await save(); render(); toast('Connected.');
   },
@@ -751,7 +811,7 @@ const actions = {
   },
   nophoto: () => { editing.p.photo = ''; $('#preview').innerHTML = face(editing.p, 'big'); },
   fit, findme: () => centreOn(db.me),
-  byname: () => { byPlace = false; render(); }, byplace: () => { byPlace = true; render(); },
+  group: el => { groupBy = el.dataset.id; render(); },
   backup: () => prepareBackup().catch(() => toast('The backup could not be made.')),
   share: shareBackup,
   erase: () => ask('Erase everything?', 'Every person and photo will be removed from this phone. Only a backup file can bring them back.', 'Erase everything', async () => {

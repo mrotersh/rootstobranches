@@ -101,7 +101,7 @@ function relationLabel(db, me, other) {
   if (me === other) return 'You';
   const blood = bloodRelation(db, me, other);
   if (blood) return 'Your ' + blood;
-  if (partnersOf(db, me).includes(other)) return pastPartners(db, me, other) ? 'Your past partner' : 'Your partner';
+  if (partnersOf(db, me).includes(other)) return pastPartners(db, me, other) ? 'Your separated partner' : 'Your partner';
   for (const p of partnersOf(db, other)) {
     const r = bloodRelation(db, me, p);
     if (r && r !== 'self') return 'Your ' + r + '’s partner';
@@ -179,13 +179,14 @@ function layoutTree(db, collapsed) {
   const top = new Map();
   for (const id of ids) { const t = find(id); top.set(t, Math.min(top.has(t) ? top.get(t) : 0, below.get(id))); }
   const gen = new Map(ids.map(id => [id, below.get(id) - top.get(find(id))]));
-  // whatever happens, a child is drawn below both parents
+  // whatever happens, a child is drawn below both parents (unless the links go in a circle)
+  const under = unions.map(u => u.children.filter(c => u.partners.every(p => !ancestors(db, p).has(c))));
   for (let pass = 0, changed = true; changed && pass < ids.length; pass++) {
     changed = false;
-    for (const u of unions) {
+    unions.forEach((u, i) => {
       const g = Math.max(...u.partners.map(p => gen.get(p)));
-      for (const c of u.children) if (gen.get(c) <= g) { gen.set(c, g + 1); changed = true; }
-    }
+      for (const c of under[i]) if (gen.get(c) <= g) { gen.set(c, g + 1); changed = true; }
+    });
   }
 
   /* partners in the same row form one block; walk families in order so lines rarely cross */
@@ -279,8 +280,22 @@ function countHidden(db, union, hidden) {
 /* Would linking parent -> child make someone their own ancestor? */
 const wouldLoop = (db, parent, child) => parent === child || ancestors(db, parent).has(child);
 
+/* Links that cannot all be true, such as one person listed as both partner and child. */
+function mixedUp(db) {
+  const found = new Map();
+  const add = (a, b, why) => { const key = [a, b].sort().join(' '); if (!found.has(key)) found.set(key, { a, b, why }); };
+  for (const u of db.unions) {
+    for (const p of u.partners) for (const c of u.children) if (ancestors(db, p).has(c)) add(c, p === c ? u.partners.find(x => x !== c) || c : p, 'loop');
+    for (const a of u.partners) for (const b of u.partners) if (a < b) {
+      if (ancestors(db, a).has(b) || ancestors(db, b).has(a)) add(a, b, 'line');
+      else if (parentsOf(db, a).some(p => parentsOf(db, b).includes(p))) add(a, b, 'siblings');
+    }
+  }
+  return [...found.values()];
+}
+
 /* Rebuild an untrusted backup from known fields only. Throws if it is not one of ours. */
-const FIELDS = { given: 80, family: 80, bornAs: 80, birth: 40, death: 40, livesIn: 160, phone: 60, email: 160, story: 5000, source: 500 };
+const FIELDS = { given: 80, family: 80, bornAs: 80, birth: 40, death: 40, livesIn: 160, bornIn: 160, diedIn: 160, phone: 60, email: 160, story: 5000, source: 500 };
 const AVATARS = ['rosa', 'grace', 'henrik', 'samuel', 'marisol', 'folake', 'anders', 'tunde', 'ines', 'jon', 'ife', 'kai', 'placeholder'];
 const okId = s => typeof s === 'string' && /^p?u?[a-z0-9]{1,40}$/.test(s) && !(s in Object.prototype);
 
@@ -312,4 +327,4 @@ function cleanDb(raw) {
   return db;
 }
 
-if (typeof module !== 'undefined') module.exports = { unlinkChild, unlinkPartners, layoutTree, cleanDb, branchOf, onlyPeople, stepParentsOf, stepSiblingsOf, halfSiblingsOf, pastPartners, relationLabel, wouldLoop, NODE_W, NODE_H };
+if (typeof module !== 'undefined') module.exports = { mixedUp, unlinkChild, unlinkPartners, layoutTree, cleanDb, branchOf, onlyPeople, stepParentsOf, stepSiblingsOf, halfSiblingsOf, pastPartners, relationLabel, wouldLoop, NODE_W, NODE_H };
